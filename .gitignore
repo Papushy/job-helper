@@ -9,6 +9,9 @@ __pycache__/
 .import_linter_cache/
 
 # Datos locales y salidas del proyecto
+# Ficheros reales de perfil y criterios (profile.example.md y criteria.example.yaml sí se versionan)
+profile.md
+criteria.yaml
 data/
 output/
 .job-helper/

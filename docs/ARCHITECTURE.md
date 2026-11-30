@@ -15,7 +15,8 @@ job-helper es un paquete Python (`src/job_helper/`) gestionado con uv. La interf
 | Shared | Sin carpeta | Se crea `src/job_helper/shared/` con la primera pieza genérica sin negocio. |
 | Platform | Sin carpeta | Se crea `src/job_helper/platform/` si hace falta. |
 | Raíz de composición | `src/job_helper/composition.py` | Único sitio donde se crean las dependencias concretas. |
-| Pruebas | `tests/` | Suite actual: `tests/test_package.py`. Árbol paralelo previsto: `tests/domain/`, `tests/application/`, `tests/infrastructure/`. |
+| Pruebas | `tests/` | Suite actual: `tests/test_package.py` y `tests/test_local_templates.py`. Árbol paralelo previsto: `tests/domain/`, `tests/application/`, `tests/infrastructure/`. |
+| Plantillas locales | `profile.example.md`, `criteria.example.yaml` | Raíz del repositorio, fuera de las capas. Texto de ejemplo con datos ficticios. `profile.md` y `criteria.yaml` no se versionan. |
 
 ## Módulos
 
