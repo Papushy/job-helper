@@ -1,0 +1,81 @@
+[project]
+name = "job-helper"
+version = "0.1.0"
+description = "job-helper es una ayuda personal para la búsqueda de empleo."
+readme = "README.md"
+authors = [
+    { name = "xFNighTMaRe", email = "brodriguezserrano54@gmail.com" }
+]
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "jupyter>=1.1.1",
+    "playwright>=1.65.2",
+    "pydantic>=2.14.4",
+]
+
+[tool.ruff]
+target-version = "py313"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[build-system]
+requires = ["uv_build>=0.11.3,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "import-linter>=2.17",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.importlinter]
+root_package = "job_helper"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Capas de job_helper"
+type = "layers"
+layers = [
+    "job_helper.infrastructure",
+    "job_helper.application",
+    "job_helper.domain",
+]
+
+[[tool.importlinter.contracts]]
+name = "Independencia de adaptadores de infraestructura"
+type = "independence"
+modules = [
+    "job_helper.infrastructure.browser",
+    "job_helper.infrastructure.ai",
+    "job_helper.infrastructure.storage",
+]
+
+[[tool.importlinter.contracts]]
+name = "Sin LangChain ni LangGraph fuera de ai"
+type = "forbidden"
+source_modules = [
+    "job_helper.domain",
+    "job_helper.application",
+    "job_helper.infrastructure.browser",
+    "job_helper.infrastructure.storage",
+    "job_helper.composition",
+]
+forbidden_modules = ["langchain", "langgraph"]
+
+[[tool.importlinter.contracts]]
+name = "Sin Playwright fuera de browser"
+type = "forbidden"
+source_modules = [
+    "job_helper.domain",
+    "job_helper.application",
+    "job_helper.infrastructure.ai",
+    "job_helper.infrastructure.storage",
+    "job_helper.composition",
+]
+forbidden_modules = ["playwright"]
