@@ -25,3 +25,6 @@ apm_modules/
 .cursor/
 .opencode/
 opencode.json
+.claude/
+.codex/
+.langfuse/

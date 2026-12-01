@@ -2,26 +2,26 @@ name: job-helper
 version: 1.0.0
 description: APM project for job-helper
 author: xFNighTMaRe
-# Which agent platforms to deploy to.
-# Resolution order: --target flag > this field > auto-detect from filesystem.
-# Accepted values: agent-skills, antigravity, claude, codex, copilot, cursor, gemini, grok-bot, grok-build, hermes, kiro, opencode, vscode, windsurf
 targets:
-  - opencode
+- opencode
 dependencies:
   apm:
-    - venturars/delivery-workflow
+  - venturars/delivery-workflow
   mcp: []
 includes: auto
 scripts: {}
-
 lifecycle:
   post-install:
-    - type: command
-      description: "Restaurar modelos tras apm install (setup-auto-configure-models)"
-      command: node .agents/skills/configure-models/scripts/post-apm-apply.mjs
-      timeoutSec: 90
+  - type: command
+    description: Restaurar modelos tras apm install (setup-auto-configure-models)
+    command: node .agents/skills/configure-models/scripts/post-apm-apply.mjs
+    timeoutSec: 90
   post-update:
-    - type: command
-      description: "Restaurar modelos tras apm update (setup-auto-configure-models)"
-      command: node .agents/skills/configure-models/scripts/post-apm-apply.mjs
-      timeoutSec: 90
+  - type: command
+    description: Restaurar modelos tras apm update (setup-auto-configure-models)
+    command: node .agents/skills/configure-models/scripts/post-apm-apply.mjs
+    timeoutSec: 90
+executables:
+  allow:
+    venturars/delivery-workflow#2.5.0:
+      mcp: true
