@@ -105,9 +105,15 @@ def test_criteria_example_matches_contract() -> None:
     _lines_before_snake_case_keys_have_comments(raw)
 
     data = yaml.safe_load(raw)
+    assert len(data["searches"]) == 2
     search = data["searches"][0]
     assert search["modality"] == "remote"
+    assert "modalities" not in search
     assert search["posted_within"] == "f_TPR=r86400"
+    second = data["searches"][1]
+    assert second["modality"] == ["remote", "hybrid"]
+    assert "modalities" not in second
+    assert data["accepted_languages"] == ["español", "inglés"]
 
     limits = data["limits"]
     assert limits["max_searches"] == 3
@@ -127,11 +133,11 @@ def test_criteria_example_matches_contract() -> None:
     assert sum(rubric.values()) == 100
 
     exclusions = data["exclusions"]
+    assert exclusions["required_languages"] == []
     for key in (
         "title_words",
         "description_words",
         "technologies",
-        "required_languages",
         "seniority",
         "companies",
         "sectors",
@@ -139,6 +145,7 @@ def test_criteria_example_matches_contract() -> None:
     ):
         assert exclusions[key], f"La lista de exclusión «{key}» está vacía"
 
+    assert data["preferences"]["modality"] == "remote"
     assert data["preferences"]["company_trust_signals"] == TRUST_SIGNALS
     assert data["rules"]["company_trust_signals"] == TRUST_SIGNALS
     assert data["rules"]["missing_salary_does_not_penalize"] is True

@@ -9,6 +9,15 @@ searches:
     modality: remote
     # Antigüedad máxima de la publicación (24 h en LinkedIn)
     posted_within: "f_TPR=r86400"
+  -
+    # Puestos o palabras clave del título
+    roles: ["desarrollador backend"]
+    # Ubicaciones geográficas de la búsqueda
+    locations: ["Madrid"]
+    # Modalidades deseadas para esta búsqueda
+    modality: [remote, hybrid]
+    # Antigüedad máxima de la publicación (24 h en LinkedIn)
+    posted_within: "f_TPR=r86400"
 # Límites por ejecución del flujo diario
 limits:
   # Número máximo de búsquedas en una ejecución
@@ -58,8 +67,8 @@ exclusions:
   description_words: ["sin remunerar"]
   # Tecnologías que descartan la oferta
   technologies: ["cobol"]
-  # Idiomas exigidos que descartan la oferta
-  required_languages: ["alemán"]
+  # Idiomas exigidos en la oferta; no definen los idiomas aceptados del flujo
+  required_languages: []
   # Niveles de seniority que descartan la oferta
   seniority: ["director"]
   # Empresas que descartan la oferta
@@ -93,3 +102,5 @@ rules:
     - company_age
     - recruitment_agency_or_consultancy
     - repost
+# Idiomas que el flujo acepta en ofertas y perfiles
+accepted_languages: ["español", "inglés"]
