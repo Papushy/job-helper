@@ -23,3 +23,5 @@ output/
 apm_modules/
 .agents/
 .cursor/
+.opencode/
+opencode.json
