@@ -2,19 +2,17 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 from job_helper.domain.criteria import Criteria
 from job_helper.domain.job_offer import JobOffer
 from job_helper.domain.languages import mentions_unaccepted_language
 from job_helper.domain.modality import Modality
+from job_helper.domain.model import DomainModel
 from job_helper.domain.text_match import contains_term
 
 _KEEP = ""
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class ExclusionDecision:
+class ExclusionDecision(DomainModel):
     discarded: bool
     rule: str
 

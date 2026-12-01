@@ -2,19 +2,16 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 from job_helper.domain.modality import Modality
+from job_helper.domain.model import DomainModel
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class AnnualSalary:
+class AnnualSalary(DomainModel):
     minimum: int | None
     maximum: int | None
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class JobOffer:
+class JobOffer(DomainModel):
     linkedin_id: str
     title: str
     company: str

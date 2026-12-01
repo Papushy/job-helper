@@ -3,7 +3,7 @@
 import pytest
 
 from job_helper.domain.criteria import Rubric
-from job_helper.domain.errors import (
+from job_helper.shared.errors import (
     REASONS,
     DomainError,
     Kind,

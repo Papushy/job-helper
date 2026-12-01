@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from enum import StrEnum
 from typing import Never
+
+from pydantic import BaseModel, ConfigDict
 
 
 class Kind(StrEnum):
@@ -13,8 +14,9 @@ class Kind(StrEnum):
     CONFLICT = "CONFLICT"
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class ReasonSpec:
+class ReasonSpec(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
     kind: Kind
     message: str
 

@@ -2,42 +2,40 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from typing import Self
 
-from job_helper.domain.errors import fail
+from pydantic import model_validator
+
 from job_helper.domain.modality import Modality
+from job_helper.domain.model import DomainModel
+from job_helper.shared.errors import fail
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class Search:
+class Search(DomainModel):
     roles: tuple[str, ...]
     locations: tuple[str, ...]
     modalities: tuple[Modality, ...]
     posted_within: str
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class Limits:
+class Limits(DomainModel):
     max_searches: int
     max_offers_opened: int
     max_profiles_visited: int
     fit_threshold: int
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class SalaryPreference:
+class SalaryPreference(DomainModel):
     minimum: int
     desired: int
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class CompanySize:
+class CompanySize(DomainModel):
     minimum: int
     maximum: int
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class Preferences:
+class Preferences(DomainModel):
     locations: tuple[str, ...]
     salary: SalaryPreference
     modality: Modality
@@ -45,8 +43,7 @@ class Preferences:
     company_trust_signals: tuple[str, ...]
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class Exclusions:
+class Exclusions(DomainModel):
     title_words: tuple[str, ...]
     description_words: tuple[str, ...]
     technologies: tuple[str, ...]
@@ -57,8 +54,7 @@ class Exclusions:
     contract_types: tuple[str, ...]
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class Rubric:
+class Rubric(DomainModel):
     stack_fit: int
     seniority: int
     modality_and_location: int
@@ -66,7 +62,8 @@ class Rubric:
     company_trust: int
     company_size: int
 
-    def __post_init__(self) -> None:
+    @model_validator(mode="after")
+    def weights_sum_is_hundred(self) -> Self:
         total = (
             self.stack_fit
             + self.seniority
@@ -77,16 +74,15 @@ class Rubric:
         )
         if total != 100:
             fail("rubric", "weights_sum")
+        return self
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class Rules:
+class Rules(DomainModel):
     missing_salary_does_not_penalize: bool
     company_trust_signals: tuple[str, ...]
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class Criteria:
+class Criteria(DomainModel):
     searches: tuple[Search, ...]
     limits: Limits
     preferences: Preferences

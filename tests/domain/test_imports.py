@@ -6,12 +6,20 @@ from pathlib import Path
 
 DOMAIN_DIR = Path(__file__).resolve().parents[2] / "src" / "job_helper" / "domain"
 STDLIB = sys.stdlib_module_names
+ALLOWED_THIRD_PARTY = frozenset({"pydantic"})
 
 
 def _check_absolute_module(module: str) -> None:
     root = module.split(".", 1)[0]
     if root == "job_helper":
-        assert module == "job_helper" or module.startswith("job_helper.domain."), module
+        allowed = (
+            module == "job_helper"
+            or module.startswith("job_helper.domain.")
+            or module.startswith("job_helper.shared.")
+        )
+        assert allowed, module
+        return
+    if root in ALLOWED_THIRD_PARTY:
         return
     assert root in STDLIB, f"{module!r} no es biblioteca estándar ni job_helper.domain"
 
@@ -28,7 +36,7 @@ def _check_imports(tree: ast.AST) -> None:
                 _check_absolute_module(node.module)
 
 
-def test_domain_imports_only_stdlib() -> None:
+def test_domain_imports() -> None:
     files = sorted(DOMAIN_DIR.glob("*.py"))
     assert len(files) >= 1
     for path in files:

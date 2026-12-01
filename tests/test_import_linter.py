@@ -1,0 +1,21 @@
+"""Contrato de capas e imports prohibidos (escenario 8)."""
+
+import tomllib
+from pathlib import Path
+
+
+def test_shared_layer_and_forbidden() -> None:
+    pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    contracts = data["tool"]["importlinter"]["contracts"]
+
+    layers = next(c for c in contracts if c["name"] == "Capas de job_helper")
+    assert layers["layers"][-1] == "job_helper.shared"
+
+    forbidden_names = (
+        "Sin LangChain ni LangGraph fuera de ai",
+        "Sin Playwright fuera de browser",
+    )
+    for name in forbidden_names:
+        contract = next(c for c in contracts if c["name"] == name)
+        assert "job_helper.shared" in contract["source_modules"]

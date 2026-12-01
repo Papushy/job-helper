@@ -12,22 +12,23 @@ job-helper es un paquete Python (`src/job_helper/`) gestionado con uv. La interf
 | Aplicación | `src/job_helper/application/` | Casos de uso y puertos. Puertos previstos: `OfferSource`, `OfferScorer` y `ProfileSummarizer`. |
 | Dominio | `src/job_helper/domain/` | Conceptos y reglas: `JobOffer`, criterios, filtro de exclusión, deduplicación y `VolumeBudget`. `HumanPacer` sigue previsto. |
 | Infraestructura | `src/job_helper/infrastructure/` | `browser/`: Chrome por CDP con Playwright y LinkedIn. `ai/`: LangChain y LangGraph con Ollama. `storage/`: ficheros locales. |
-| Shared | Sin carpeta | Se crea `src/job_helper/shared/` con la primera pieza genérica sin negocio. |
+| Shared | `src/job_helper/shared/` | Catálogo y fábrica en `errors.py`. No importa dominio, aplicación ni infraestructura. |
 | Platform | Sin carpeta | Se crea `src/job_helper/platform/` si hace falta. |
 | Raíz de composición | `src/job_helper/composition.py` | Único sitio donde se crean las dependencias concretas. |
-| Pruebas | `tests/` | Suite actual: `tests/test_package.py`, `tests/test_local_templates.py` y `tests/domain/`. Árbol paralelo previsto: `tests/application/` y `tests/infrastructure/`. |
+| Pruebas | `tests/` | Suite actual: `tests/test_package.py`, `tests/test_local_templates.py`, `tests/test_dependencies.py`, `tests/test_import_linter.py`, `tests/domain/` y `tests/shared/`. Árbol paralelo previsto: `tests/application/` y `tests/infrastructure/`. |
 | Plantillas locales | `profile.example.md`, `criteria.example.yaml` | Raíz del repositorio, fuera de las capas. Texto de ejemplo con datos ficticios. `profile.md` y `criteria.yaml` no se versionan. |
 
 ## Módulos
 
 - Cómo se reconoce un módulo: el proyecto tiene un solo módulo, `job_helper`.
-- API pública: los tipos y funciones de cada archivo de `src/job_helper/domain/`. Cada nombre se importa desde su archivo.
+- API pública: los tipos y funciones de cada archivo de `src/job_helper/domain/` y de `src/job_helper/shared/`. Cada nombre se importa desde su archivo.
 
-Todos los dataclasses del dominio usan `frozen=True`, `slots=True` y `kw_only=True`. El dominio no hace entrada ni salida.
+Los modelos del dominio son modelos de pydantic: heredan `DomainModel` de `src/job_helper/domain/model.py`, con `frozen=True` y `extra="forbid"`. Se construyen con campos con nombre y rechazan un campo que no declaran. `Modality` es una enumeración. El dominio no hace entrada ni salida.
 
 | Archivo | Qué hace |
 | --- | --- |
-| `src/job_helper/domain/errors.py` | `Kind` (`VALIDATION`, `NOT_FOUND`, `CONFLICT`), `DomainError`, `ReasonSpec` y `REASONS`. La única razón es `weights_sum`. `domain_error` arma el código `etiqueta.razón`, parte la etiqueta por el primer punto en entidad y campo, y deja el campo vacío si no hay punto. Con causa, guarda `cause` y `__cause__`. `fail` lanza ese error. |
+| `src/job_helper/shared/errors.py` | Catálogo y fábrica. `Kind` es una enumeración (`VALIDATION`, `NOT_FOUND`, `CONFLICT`). `ReasonSpec` es un modelo de pydantic con `frozen=True` y `extra="forbid"`. `DomainError` es una excepción. `REASONS` tiene la razón `weights_sum`, de tipo `Kind.VALIDATION`, con el mensaje `Los pesos de la rúbrica no suman 100.` `domain_error` arma el código `etiqueta.razón`, parte la etiqueta por el primer punto en entidad y campo, y deja el campo vacío si no hay punto. Con causa, guarda `cause` y `__cause__`. `fail` lanza ese error. |
+| `src/job_helper/domain/model.py` | `DomainModel`: `ConfigDict(frozen=True, extra="forbid")`. Los modelos del dominio heredan esta base. |
 | `src/job_helper/domain/modality.py` | `Modality`: `remote`, `hybrid`, `onsite`, `unknown`. |
 | `src/job_helper/domain/job_offer.py` | `JobOffer`: ID de LinkedIn, título, empresa, modalidad y URL. Ubicación, descripción, `AnnualSalary`, seniority, tipo de contrato y sector pueden faltar. En el salario, mínimo y máximo pueden faltar por separado. |
 | `src/job_helper/domain/criteria.py` | `Search`, `Limits`, `SalaryPreference`, `CompanySize`, `Preferences`, `Exclusions`, `Rubric`, `Rules` y `Criteria`, con `accepted_languages`. `Search.modalities` es una tupla de `Modality`. `Rubric` llama a `fail("rubric", "weights_sum")` cuando los seis pesos no suman 100. |
@@ -48,7 +49,7 @@ Todos los dataclasses del dominio usan `frozen=True`, `slots=True` y `kw_only=Tr
 ## Intensidad y organización
 
 - Intensidad:
-  - `job_helper`: completa. El dominio tiene filtro de exclusión, deduplicación y presupuesto de volumen. El paquete `job_helper.domain` solo importa la biblioteca estándar. `src/job_helper/domain/` declara la capa en su docstring.
+  - `job_helper`: completa. El dominio tiene filtro de exclusión, deduplicación y presupuesto de volumen. En `src/job_helper/domain/`, además de la biblioteca estándar, solo se importa `job_helper.domain`, `job_helper.shared` y `pydantic`. En `src/job_helper/shared/`, además de la biblioteca estándar, se importa `pydantic`. `src/job_helper/domain/` declara la capa en su docstring.
 - Organización: solo por capa, dentro de `src/job_helper/`.
 - Nombres de archivo: `snake_case.py`, según PEP 8.
 - Unidades por archivo: un caso de uso por archivo; los puertos de la aplicación, un archivo por puerto.
@@ -67,7 +68,7 @@ def build_daily_shortlist(offers: OfferSource, scorer: OfferScorer):
 ## Errores de dominio
 
 - Cómo se entregan (excepciones o valores de error): excepciones, la forma natural de Python.
-- Dónde vive el catálogo: `src/job_helper/domain/errors.py`. `REASONS` contiene `weights_sum`: `Kind.VALIDATION` y el mensaje `Los pesos de la rúbrica no suman 100.`
+- Dónde vive el catálogo: `src/job_helper/shared/errors.py`. `src/job_helper/domain/errors.py` deja de ser la ruta del catálogo. `REASONS` contiene `weights_sum`: `Kind.VALIDATION` y el mensaje `Los pesos de la rúbrica no suman 100.`
 - `kind` además de VALIDATION, NOT_FOUND y CONFLICT: ninguno.
 - Qué se hace fuera del dominio (protocolo, logs, trazabilidad): el notebook muestra el mensaje del error de dominio; un error técnico se muestra sin detalles internos ni secretos.
 
@@ -81,10 +82,10 @@ Una sola forma en todos los módulos (R-ERR-05). Si no hay nada decidido, la nat
 
 `[[tool.importlinter.contracts]]` declara cuatro contratos:
 
-1. **Capas de job_helper** (`layers`). De más alta a más baja: `job_helper.infrastructure`, `job_helper.application`, `job_helper.domain`. Una capa superior puede importar de una inferior. Una inferior no importa de una superior.
+1. **Capas de job_helper** (`layers`). De más alta a más baja: `job_helper.infrastructure`, `job_helper.application`, `job_helper.domain`, `job_helper.shared`. `job_helper.shared` es la capa más baja. Una capa superior puede importar de una inferior. Una inferior no importa de una superior.
 2. **Independencia de adaptadores de infraestructura** (`independence`). `job_helper.infrastructure.browser`, `job_helper.infrastructure.ai` y `job_helper.infrastructure.storage` no se importan entre sí.
-3. **Sin LangChain ni LangGraph fuera de ai** (`forbidden`). `job_helper.domain`, `job_helper.application`, `job_helper.infrastructure.browser`, `job_helper.infrastructure.storage` y `job_helper.composition` no importan `langchain` ni `langgraph`.
-4. **Sin Playwright fuera de browser** (`forbidden`). `job_helper.domain`, `job_helper.application`, `job_helper.infrastructure.ai`, `job_helper.infrastructure.storage` y `job_helper.composition` no importan `playwright`.
+3. **Sin LangChain ni LangGraph fuera de ai** (`forbidden`). `job_helper.domain`, `job_helper.application`, `job_helper.infrastructure.browser`, `job_helper.infrastructure.storage`, `job_helper.composition` y `job_helper.shared` no importan `langchain` ni `langgraph`.
+4. **Sin Playwright fuera de browser** (`forbidden`). `job_helper.domain`, `job_helper.application`, `job_helper.infrastructure.ai`, `job_helper.infrastructure.storage`, `job_helper.composition` y `job_helper.shared` no importan `playwright`.
 
 El notebook no es un paquete Python: import-linter no lo analiza y sus imports se revisan a mano con la checklist (R-AGT-06).
 
@@ -100,3 +101,5 @@ Cualquier salto de un INV o desviación de un DEBERÍA se registra aquí.
 | --- | --- | --- | --- |
 | 2026-11-30 | R-AGT-07 | LangChain y LangGraph solo se importan en `src/job_helper/infrastructure/ai/`. | El dominio y la aplicación no dependen del proveedor de IA; el contrato «Sin LangChain ni LangGraph fuera de ai» lo comprueba. |
 | 2026-11-30 | R-EST-06 | Sin integración continua: las fronteras se comprueban en local con `uv run lint-imports`. | El proyecto no tiene CI. |
+| 2026-12-01 | R-DOM-01 | El dominio importa pydantic para sus modelos, sin entrada ni salida y sin Playwright, LangChain, LangGraph ni Jupyter. | Pydantic es la biblioteca de modelos del proyecto y los modelos que ya existen viven en el dominio. |
+| 2026-12-01 | R-SHR-02 | El catálogo, incluida la razón `weights_sum`, vive en shared, junto con la fábrica. Shared no importa otras capas. | El dominio importa el catálogo y la fábrica desde `job_helper.shared.errors`. |
