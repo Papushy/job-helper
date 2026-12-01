@@ -10,18 +10,32 @@ job-helper es un paquete Python (`src/job_helper/`) gestionado con uv. La interf
 | --- | --- | --- |
 | Presentación | `notebooks/` | Prevista: `notebooks/daily.ipynb`. Llama a los casos de uso a través de `job_helper.composition`; no importa dominio ni infraestructura. |
 | Aplicación | `src/job_helper/application/` | Casos de uso y puertos. Puertos previstos: `OfferSource`, `OfferScorer` y `ProfileSummarizer`. |
-| Dominio | `src/job_helper/domain/` | Conceptos y reglas previstos: `JobOffer`, filtros, deduplicación, `VolumeBudget` y `HumanPacer`. |
+| Dominio | `src/job_helper/domain/` | Conceptos y reglas: `JobOffer`, criterios, filtro de exclusión, deduplicación y `VolumeBudget`. `HumanPacer` sigue previsto. |
 | Infraestructura | `src/job_helper/infrastructure/` | `browser/`: Chrome por CDP con Playwright y LinkedIn. `ai/`: LangChain y LangGraph con Ollama. `storage/`: ficheros locales. |
 | Shared | Sin carpeta | Se crea `src/job_helper/shared/` con la primera pieza genérica sin negocio. |
 | Platform | Sin carpeta | Se crea `src/job_helper/platform/` si hace falta. |
 | Raíz de composición | `src/job_helper/composition.py` | Único sitio donde se crean las dependencias concretas. |
-| Pruebas | `tests/` | Suite actual: `tests/test_package.py` y `tests/test_local_templates.py`. Árbol paralelo previsto: `tests/domain/`, `tests/application/`, `tests/infrastructure/`. |
+| Pruebas | `tests/` | Suite actual: `tests/test_package.py`, `tests/test_local_templates.py` y `tests/domain/`. Árbol paralelo previsto: `tests/application/` y `tests/infrastructure/`. |
 | Plantillas locales | `profile.example.md`, `criteria.example.yaml` | Raíz del repositorio, fuera de las capas. Texto de ejemplo con datos ficticios. `profile.md` y `criteria.yaml` no se versionan. |
 
 ## Módulos
 
 - Cómo se reconoce un módulo: el proyecto tiene un solo módulo, `job_helper`.
-- API pública: los casos de uso de `job_helper.application` y las funciones de `job_helper.composition` que los entregan montados.
+- API pública: los tipos y funciones de cada archivo de `src/job_helper/domain/`. Cada nombre se importa desde su archivo.
+
+Todos los dataclasses del dominio usan `frozen=True`, `slots=True` y `kw_only=True`. El dominio no hace entrada ni salida.
+
+| Archivo | Qué hace |
+| --- | --- |
+| `src/job_helper/domain/errors.py` | `Kind` (`VALIDATION`, `NOT_FOUND`, `CONFLICT`), `DomainError`, `ReasonSpec` y `REASONS`. La única razón es `weights_sum`. `domain_error` arma el código `etiqueta.razón`, parte la etiqueta por el primer punto en entidad y campo, y deja el campo vacío si no hay punto. Con causa, guarda `cause` y `__cause__`. `fail` lanza ese error. |
+| `src/job_helper/domain/modality.py` | `Modality`: `remote`, `hybrid`, `onsite`, `unknown`. |
+| `src/job_helper/domain/job_offer.py` | `JobOffer`: ID de LinkedIn, título, empresa, modalidad y URL. Ubicación, descripción, `AnnualSalary`, seniority, tipo de contrato y sector pueden faltar. En el salario, mínimo y máximo pueden faltar por separado. |
+| `src/job_helper/domain/criteria.py` | `Search`, `Limits`, `SalaryPreference`, `CompanySize`, `Preferences`, `Exclusions`, `Rubric`, `Rules` y `Criteria`, con `accepted_languages`. `Search.modalities` es una tupla de `Modality`. `Rubric` llama a `fail("rubric", "weights_sum")` cuando los seis pesos no suman 100. |
+| `src/job_helper/domain/text_match.py` | `normalize` aplica NFD, quita las marcas `Mn` y hace `casefold`. `contains_term` exige que el carácter anterior y el posterior falten o no sean letra ni número Unicode. Un término que queda vacío no coincide. |
+| `src/job_helper/domain/languages.py` | `LANGUAGE_NAMES` y `mentions_unaccepted_language`. Un nombre del diccionario que coincide con un idioma aceptado marca ese idioma, y el resto de sus nombres quedan aceptados. |
+| `src/job_helper/domain/exclusion.py` | `exclude_offer` devuelve `ExclusionDecision`. El orden es `title_words` (título), `description_words` (descripción), `technologies` (título y descripción), `seniority`, `companies`, `sectors`, `contract_types` (cada uno su campo), `language`, `modality` y `salary`. Gana la primera coincidencia. `language` mira `accepted_languages` en el título y, si hay texto, en la descripción. `modality` descarta `onsite` o `hybrid` cuando `contains_term` no encuentra ninguna ciudad de `preferences.locations` en la ubicación, vacía si falta. `salary` descarta cuando hay máximo y es menor que `preferences.salary.minimum`. Sin coincidencia, `discarded` es falso y `rule` queda vacío. El filtro no lee `exclusions.required_languages`. |
+| `src/job_helper/domain/deduplication.py` | `deduplicate_offers` conserva la primera oferta de cada ID de LinkedIn que no esté en los IDs vistos. Mantiene el orden, devuelve una tupla y no modifica el conjunto recibido. |
+| `src/job_helper/domain/volume_budget.py` | `volume_budget` parte de cero y copia `max_searches`, `max_offers_opened` y `max_profiles_visited` de `Limits`. No copia `fit_threshold`. Cada `record_search`, `record_offer_opened` y `record_profile_visited` devuelve otro presupuesto. La señal pasa a verdadero cuando la cuenta es mayor o igual que su máximo; pasada esa cuenta, la cuenta sigue subiendo y la señal sigue en verdadero. |
 
 ## Framework
 
@@ -34,7 +48,7 @@ job-helper es un paquete Python (`src/job_helper/`) gestionado con uv. La interf
 ## Intensidad y organización
 
 - Intensidad:
-  - `job_helper`: completa. Las reglas de negocio del dominio están previstas: deduplicación, presupuesto de volumen y ritmo humano. `src/job_helper/domain/` declara la capa en su docstring.
+  - `job_helper`: completa. El dominio tiene filtro de exclusión, deduplicación y presupuesto de volumen. El paquete `job_helper.domain` solo importa la biblioteca estándar. `src/job_helper/domain/` declara la capa en su docstring.
 - Organización: solo por capa, dentro de `src/job_helper/`.
 - Nombres de archivo: `snake_case.py`, según PEP 8.
 - Unidades por archivo: un caso de uso por archivo; los puertos de la aplicación, un archivo por puerto.
@@ -53,7 +67,7 @@ def build_daily_shortlist(offers: OfferSource, scorer: OfferScorer):
 ## Errores de dominio
 
 - Cómo se entregan (excepciones o valores de error): excepciones, la forma natural de Python.
-- Dónde vive el catálogo: `src/job_helper/domain/errors.py`, previsto.
+- Dónde vive el catálogo: `src/job_helper/domain/errors.py`. `REASONS` contiene `weights_sum`: `Kind.VALIDATION` y el mensaje `Los pesos de la rúbrica no suman 100.`
 - `kind` además de VALIDATION, NOT_FOUND y CONFLICT: ninguno.
 - Qué se hace fuera del dominio (protocolo, logs, trazabilidad): el notebook muestra el mensaje del error de dominio; un error técnico se muestra sin detalles internos ni secretos.
 
