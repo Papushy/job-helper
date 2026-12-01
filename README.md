@@ -4,6 +4,17 @@ job-helper es una ayuda personal para la búsqueda de empleo. El repositorio con
 
 El objetivo previsto es una lista diaria con las cinco ofertas de LinkedIn que mejor encajan con el perfil de la persona: conexión de Playwright al Chrome real por CDP, un modelo local de Ollama en Docker a través de LangChain y LangGraph, y un notebook de Jupyter como interfaz. Coste cero. Esas piezas llegan en issues posteriores.
 
+## Perfil y criterios
+
+El repositorio solo guarda las plantillas con datos ficticios: `profile.example.md` y `criteria.example.yaml`, en la raíz. Copia cada plantilla al fichero real y rellénalo en local:
+
+```bash
+cp profile.example.md profile.md
+cp criteria.example.yaml criteria.yaml
+```
+
+`.gitignore` deja fuera `profile.md` y `criteria.yaml`. Los ficheros reales no se suben.
+
 ## Requisitos
 
 - uv
