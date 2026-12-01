@@ -1,6 +1,6 @@
 # job-helper
 
-job-helper es una ayuda personal para la búsqueda de empleo. El dominio modela la oferta de LinkedIn, los criterios, el filtro de exclusión, la deduplicación por ID de LinkedIn y el presupuesto de volumen. La aplicación sigue sin casos de uso. El notebook sigue previsto. El paquete Python está en `src/job_helper/`. Las capas y sus fronteras están en `docs/ARCHITECTURE.md`.
+job-helper es una ayuda personal para la búsqueda de empleo. El dominio modela la oferta de LinkedIn, los criterios, el filtro de exclusión, la deduplicación por ID de LinkedIn, el presupuesto de volumen y el cálculo de pausas humanas (`startup_delay`, `between_steps_delay`, `reading_delay`). El `sleep` real vive en infraestructura (`job_helper.infrastructure.browser.sleep`). La aplicación sigue sin casos de uso. El notebook sigue previsto. El paquete Python está en `src/job_helper/`. Las capas y sus fronteras están en `docs/ARCHITECTURE.md`.
 
 El objetivo previsto es una lista diaria con las cinco ofertas de LinkedIn que mejor encajan con el perfil de la persona: conexión de Playwright al Chrome real por CDP, un modelo local de Ollama en Docker a través de LangChain y LangGraph, y un notebook de Jupyter como interfaz. Coste cero. Esas piezas llegan en issues posteriores.
 
