@@ -10,8 +10,8 @@ job-helper es un paquete Python (`src/job_helper/`) gestionado con uv. La interf
 | --- | --- | --- |
 | Presentación | `notebooks/` | Prevista: `notebooks/daily.ipynb`. Llama a los casos de uso a través de `job_helper.composition`; no importa dominio ni infraestructura. |
 | Aplicación | `src/job_helper/application/` | Casos de uso y puertos. Puertos previstos: `OfferSource`, `OfferScorer` y `ProfileSummarizer`. |
-| Dominio | `src/job_helper/domain/` | Conceptos y reglas: `JobOffer`, criterios, filtro de exclusión, deduplicación y `VolumeBudget`. `HumanPacer` sigue previsto. |
-| Infraestructura | `src/job_helper/infrastructure/` | `browser/`: Chrome por CDP con Playwright y LinkedIn. `ai/`: LangChain y LangGraph con Ollama. `storage/`: `criteria.py` lee el YAML de criterios y devuelve `Criteria`. |
+| Dominio | `src/job_helper/domain/` | Conceptos y reglas: `JobOffer`, criterios, filtro de exclusión, deduplicación, `VolumeBudget` y `human_pacer` (cálculo de pausas). |
+| Infraestructura | `src/job_helper/infrastructure/` | `browser/`: Chrome por CDP con Playwright y LinkedIn; `sleep.py` hace el `time.sleep` real. `ai/`: LangChain y LangGraph con Ollama. `storage/`: `criteria.py` lee el YAML de criterios y devuelve `Criteria`. |
 | Shared | `src/job_helper/shared/` | Catálogo y fábrica en `errors.py`. No importa dominio, aplicación ni infraestructura. |
 | Platform | Sin carpeta | Se crea `src/job_helper/platform/` si hace falta. |
 | Raíz de composición | `src/job_helper/composition.py` | Único sitio donde se crean las dependencias concretas. |
@@ -37,6 +37,8 @@ Los modelos del dominio son modelos de pydantic: heredan `DomainModel` de `src/j
 | `src/job_helper/domain/exclusion.py` | `exclude_offer` devuelve `ExclusionDecision`. El orden es `title_words` (título), `description_words` (descripción), `technologies` (título y descripción), `seniority`, `companies`, `sectors`, `contract_types` (cada uno su campo), `language`, `modality` y `salary`. Gana la primera coincidencia. `language` mira `accepted_languages` en el título y, si hay texto, en la descripción. `modality` descarta `onsite` o `hybrid` cuando `contains_term` no encuentra ninguna ciudad de `preferences.locations` en la ubicación, vacía si falta. `salary` descarta cuando hay máximo y es menor que `preferences.salary.minimum`. Sin coincidencia, `discarded` es falso y `rule` queda vacío. El filtro no lee `exclusions.required_languages`. |
 | `src/job_helper/domain/deduplication.py` | `deduplicate_offers` conserva la primera oferta de cada ID de LinkedIn que no esté en los IDs vistos. Mantiene el orden, devuelve una tupla y no modifica el conjunto recibido. |
 | `src/job_helper/domain/volume_budget.py` | `volume_budget` parte de cero y copia `max_searches`, `max_offers_opened` y `max_profiles_visited` de `Limits`. No copia `fit_threshold`. Cada `record_search`, `record_offer_opened` y `record_profile_visited` devuelve otro presupuesto. La señal pasa a verdadero cuando la cuenta es mayor o igual que su máximo; pasada esa cuenta, la cuenta sigue subiendo y la señal sigue en verdadero. |
+| `src/job_helper/domain/human_pacer.py` | `startup_delay`, `between_steps_delay` y `reading_delay` calculan segundos. No duermen. Usan el `random` global del módulo (excepción a inyectar el azar por parámetro; los tests fijan la semilla). `startup_delay` es uniforme en `[3.0, 12.0]`. `between_steps_delay` con probabilidad `0.12` es uniforme en `[8.0, 25.0]` y, si no, en `[0.8, 3.0]`. `reading_delay` usa `1.0 + 0.04 * len(text) + U` con `U` en `[-0.3, 0.8]` y no baja de `0.5`. |
+| `src/job_helper/infrastructure/browser/sleep.py` | `sleep(seconds)` llama a `time.sleep`. No calcula duraciones. |
 | `src/job_helper/infrastructure/storage/criteria.py` | `load_criteria` lee el YAML de criterios y devuelve `Criteria`. La ruta por defecto es `criteria.yaml`. En cada búsqueda, `modality` (un texto o una lista) pasa a `modalities`. |
 
 ## Framework
@@ -51,7 +53,7 @@ Los modelos del dominio son modelos de pydantic: heredan `DomainModel` de `src/j
 ## Intensidad y organización
 
 - Intensidad:
-  - `job_helper`: completa. El dominio tiene filtro de exclusión, deduplicación y presupuesto de volumen. En `src/job_helper/domain/`, además de la biblioteca estándar, solo se importa `job_helper.domain`, `job_helper.shared` y `pydantic`. En `src/job_helper/shared/`, además de la biblioteca estándar, se importa `pydantic`. `src/job_helper/domain/` declara la capa en su docstring.
+  - `job_helper`: completa. El dominio tiene filtro de exclusión, deduplicación, presupuesto de volumen y cálculo de pausas humanas. En `src/job_helper/domain/`, además de la biblioteca estándar, solo se importa `job_helper.domain`, `job_helper.shared` y `pydantic`. `human_pacer` usa el `random` global (excepción documentada). En `src/job_helper/shared/`, además de la biblioteca estándar, se importa `pydantic`. `src/job_helper/domain/` declara la capa en su docstring.
 - Organización: solo por capa, dentro de `src/job_helper/`.
 - Nombres de archivo: `snake_case.py`, según PEP 8.
 - Unidades por archivo: un caso de uso por archivo; los puertos de la aplicación, un archivo por puerto.
