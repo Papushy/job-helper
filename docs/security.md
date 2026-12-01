@@ -40,7 +40,7 @@ Fuente: entrevista (2026-12-01), README.md, .env.example
 | T-05 | Secretos en logs o errores | .env y Langfuse | Mensajes sin cookie ni claves; .env ignorado; telemetría enmascarada |
 | T-06 | Puerto local alcanzable desde la red | CDP y Langfuse | Enlace solo a 127.0.0.1 y puerto abierto mientras corre la sesión |
 
-Fuente: chrome_session.py, .env.example, .langfuse/docker-compose.yml, entrevista (2026-12-01)
+Fuente: chrome_session.py, port_lease.py, session_policy.py, .env.example, .langfuse/docker-compose.yml, entrevista (2026-12-01)
 
 > **Hueco:** T-01 y T-02 quedan por mitigar cuando se añada el modelo local.
 

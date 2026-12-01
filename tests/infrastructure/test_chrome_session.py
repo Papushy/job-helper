@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 import errno
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from itertools import count, repeat
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from job_helper.infrastructure.browser import chrome_session
-from job_helper.infrastructure.browser.chrome_session import (
-    ChromeSession,
-    ChromeSessionError,
-)
+from job_helper.application.browser_session import BrowserSession, BrowserSessionError
+from job_helper.infrastructure.browser import chrome_session, port_lease
+from job_helper.infrastructure.browser.chrome_session import ChromeSession
+from job_helper.infrastructure.browser.port_lease import PortLeaseError
 
 
 class ProcessDouble:
@@ -39,7 +39,10 @@ class ProcessDouble:
 
 
 class LauncherDouble:
-    def __init__(self, outcomes: list[ProcessDouble | BaseException]) -> None:
+    def __init__(
+        self,
+        outcomes: Iterable[ProcessDouble | BaseException],
+    ) -> None:
         self._outcomes = iter(outcomes)
         self.calls: list[list[str]] = []
 
@@ -147,7 +150,7 @@ def _make_session(
     *,
     launcher: LauncherDouble,
     playwright: PlaywrightDouble | None = None,
-    port_picker: Callable[[], int] | None = None,
+    port_picker: Callable[[str], int] | None = None,
 ) -> ChromeSession:
     if playwright is None:
         playwright = PlaywrightDouble()
@@ -180,7 +183,24 @@ def _assert_closed(
     assert not port_file.exists()
 
 
-def test_start_lanza_chrome_con_perfil_dedicado_y_guarda_puerto_libre(
+def test_chrome_session_satisface_el_puerto_browser_session(tmp_path: Path) -> None:
+    port_methods = {
+        name
+        for name, member in vars(BrowserSession).items()
+        if callable(member) and not name.startswith("_")
+    }
+    session = ChromeSession(
+        profile_dir=tmp_path / "chrome-profile",
+        port_file=tmp_path / "data" / "chrome-port",
+    )
+
+    assert port_methods == {"start", "connect", "first_login", "close"}
+    assert not hasattr(BrowserSession, "connect_over_cdp")
+    assert isinstance(session, BrowserSession)
+    assert not hasattr(chrome_session, "ChromeSessionError")
+
+
+def test_start_lanza_chrome_con_perfil_dedicado_y_banderas_de_chrome(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -188,11 +208,7 @@ def test_start_lanza_chrome_con_perfil_dedicado_y_guarda_puerto_libre(
     launcher = LauncherDouble([process])
     playwright = PlaywrightDouble()
     socket = SocketDouble(43100)
-    monkeypatch.setattr(
-        chrome_session.socket,
-        "socket",
-        lambda *_: socket,
-    )
+    monkeypatch.setattr(port_lease.socket, "socket", lambda *_: socket)
     session = _make_session(tmp_path, launcher=launcher, playwright=playwright)
 
     session.start()
@@ -216,7 +232,42 @@ def test_start_lanza_chrome_con_perfil_dedicado_y_guarda_puerto_libre(
         "navigator.webdriver" in script
         for script in playwright.context.pages[0].evaluate_calls
     )
+    assert playwright.context.cookies_calls == 1
     session.close()
+
+
+def test_connect_fallido_da_error_generico_con_causa_y_sin_detalles_internos(
+    tmp_path: Path,
+) -> None:
+    process = ProcessDouble()
+    launcher = LauncherDouble([process])
+    cause = RuntimeError("detalle-interno-cdp-li_at")
+    playwright = PlaywrightDouble(connection_error=cause)
+    session = _make_session(
+        tmp_path,
+        launcher=launcher,
+        playwright=playwright,
+        port_picker=lambda _: 43101,
+    )
+    session.start()
+
+    with pytest.raises(BrowserSessionError) as exc_info:
+        try:
+            session.connect()
+        finally:
+            session.close()
+
+    message = str(exc_info.value)
+    assert exc_info.value.__cause__ is cause
+    assert "detalle-interno-cdp" not in message
+    assert "li_at" not in message
+    assert str(tmp_path / "chrome-profile") not in message
+    _assert_closed(
+        process=process,
+        playwright=playwright,
+        port_file=tmp_path / "data" / "chrome-port",
+        browser_close_calls=0,
+    )
 
 
 def test_connect_sin_li_at_pide_primer_login_y_cierra_la_sesion(
@@ -229,11 +280,11 @@ def test_connect_sin_li_at_pide_primer_login_y_cierra_la_sesion(
         tmp_path,
         launcher=launcher,
         playwright=playwright,
-        port_picker=lambda: 43101,
+        port_picker=lambda _: 43102,
     )
     session.start()
 
-    with pytest.raises(ChromeSessionError) as exc_info:
+    with pytest.raises(BrowserSessionError) as exc_info:
         try:
             session.connect()
         finally:
@@ -249,35 +300,26 @@ def test_connect_sin_li_at_pide_primer_login_y_cierra_la_sesion(
     )
 
 
-def test_close_tras_fallo_de_conexion_termina_chrome_y_borra_el_fichero_de_puerto(
-    tmp_path: Path,
-) -> None:
+def test_close_es_idempotente_y_borra_el_fichero_de_puerto(tmp_path: Path) -> None:
     process = ProcessDouble()
     launcher = LauncherDouble([process])
-    cause = RuntimeError("detalle-interno-cdp")
-    playwright = PlaywrightDouble(connection_error=cause)
+    playwright = PlaywrightDouble()
     session = _make_session(
         tmp_path,
         launcher=launcher,
         playwright=playwright,
-        port_picker=lambda: 43102,
+        port_picker=lambda _: 43103,
     )
     session.start()
+    session.connect()
 
-    with pytest.raises(ChromeSessionError) as exc_info:
-        try:
-            session.connect()
-        finally:
-            session.close()
+    session.close()
     session.close()
 
-    assert exc_info.value.__cause__ is cause
-    assert "detalle-interno-cdp" not in str(exc_info.value)
     _assert_closed(
         process=process,
         playwright=playwright,
         port_file=tmp_path / "data" / "chrome-port",
-        browser_close_calls=0,
     )
 
 
@@ -294,7 +336,7 @@ def test_first_login_abre_chrome_visible_sin_automatizar_nada(
         profile_dir=tmp_path / "chrome-profile",
         port_file=tmp_path / "data" / "chrome-port",
         launcher=launcher,
-        port_picker=lambda: 43103,
+        port_picker=lambda _: 43104,
         playwright_factory=unexpected_factory,
         sleeper=lambda _: None,
     )
@@ -305,46 +347,43 @@ def test_first_login_abre_chrome_visible_sin_automatizar_nada(
     arguments = launcher.calls[0]
     assert f"--user-data-dir={tmp_path / 'chrome-profile'}" in arguments
     assert not any(argument.startswith("http") for argument in arguments)
+    assert not any(
+        argument.startswith("--remote-debugging-port") for argument in arguments
+    )
     _assert_normal_chrome(arguments)
     assert process.wait_calls == 1
     assert process.terminate_calls == 0
     assert not (tmp_path / "data" / "chrome-port").exists()
 
 
-def test_start_reintenta_con_otro_puerto_si_el_elegido_se_ocupa(
-    tmp_path: Path,
-) -> None:
-    process = ProcessDouble()
-    launcher = LauncherDouble(
-        [
-            OSError(errno.EADDRINUSE, "Address already in use"),
-            process,
-        ]
-    )
-    ports = iter([43104, 43105])
+def test_start_sin_puerto_disponible_da_error_generico(tmp_path: Path) -> None:
+    cause = OSError(errno.EADDRINUSE, "Address already in use")
+    launcher = LauncherDouble(repeat(cause))
+    ports = count(43105)
     session = _make_session(
         tmp_path,
         launcher=launcher,
-        port_picker=lambda: next(ports),
+        port_picker=lambda _: next(ports),
     )
 
-    session.start()
+    with pytest.raises(BrowserSessionError) as exc_info:
+        session.start()
 
-    assert [call[1] for call in launcher.calls] == [
-        "--remote-debugging-port=43104",
-        "--remote-debugging-port=43105",
-    ]
-    port_file = tmp_path / "data" / "chrome-port"
-    assert port_file.read_text(encoding="utf-8").strip() == "43105"
-    session.close()
+    lease_error = exc_info.value.__cause__
+    assert isinstance(lease_error, PortLeaseError)
+    assert lease_error.__cause__ is cause
+    assert launcher.calls
+    assert "Address already in use" not in str(exc_info.value)
+    assert str(tmp_path / "chrome-profile") not in str(exc_info.value)
+    assert not (tmp_path / "data" / "chrome-port").exists()
 
 
 @pytest.mark.parametrize("failure", ["not-installed", "process-died"])
-def test_start_sin_chrome_da_error_tecnico_sin_puerto_ni_fichero_utiles(
+def test_start_sin_chrome_da_error_generico_sin_fichero_de_puerto(
     tmp_path: Path,
     failure: str,
 ) -> None:
-    cause = FileNotFoundError("Chrome no instalado")
+    cause = FileNotFoundError("detalle-interno: Chrome no instalado")
     process = ProcessDouble(returncode=1)
     outcome: ProcessDouble | BaseException = (
         cause if failure == "not-installed" else process
@@ -353,36 +392,20 @@ def test_start_sin_chrome_da_error_tecnico_sin_puerto_ni_fichero_utiles(
     session = _make_session(
         tmp_path,
         launcher=launcher,
-        port_picker=lambda: 43106,
+        port_picker=lambda _: 43106,
     )
+    port_file = tmp_path / "data" / "chrome-port"
+    port_file.parent.mkdir(parents=True)
+    port_file.write_text("43999\n", encoding="utf-8")
 
-    with pytest.raises(ChromeSessionError) as exc_info:
+    with pytest.raises(BrowserSessionError) as exc_info:
         session.start()
 
     if failure == "not-installed":
         assert exc_info.value.__cause__ is cause
+    assert "detalle-interno" not in str(exc_info.value)
     assert str(tmp_path / "chrome-profile") not in str(exc_info.value)
-    assert not (tmp_path / "data" / "chrome-port").exists()
-
-
-def test_start_sobrescribe_un_fichero_de_puerto_obsoleto(tmp_path: Path) -> None:
-    process = ProcessDouble()
-    launcher = LauncherDouble([process])
-    port_file = tmp_path / "data" / "chrome-port"
-    port_file.parent.mkdir(parents=True)
-    port_file.write_text("43999\n", encoding="utf-8")
-    session = _make_session(
-        tmp_path,
-        launcher=launcher,
-        port_picker=lambda: 43107,
-    )
-
-    session.start()
-
-    assert port_file.read_text(encoding="utf-8").strip() == "43107"
-    assert launcher.calls[0][1] == "--remote-debugging-port=43107"
-    assert "43999" not in launcher.calls[0]
-    session.close()
+    assert not port_file.exists()
 
 
 def test_connect_acepta_li_at_presente_aunque_caducada(tmp_path: Path) -> None:
@@ -393,18 +416,18 @@ def test_connect_acepta_li_at_presente_aunque_caducada(tmp_path: Path) -> None:
         tmp_path,
         launcher=launcher,
         playwright=playwright,
-        port_picker=lambda: 43108,
+        port_picker=lambda _: 43107,
     )
     session.start()
 
     session.connect()
 
     assert playwright.context.cookies_calls == 1
-    assert playwright.chromium.connect_calls == ["http://127.0.0.1:43108"]
+    assert playwright.chromium.connect_calls == ["http://127.0.0.1:43107"]
     session.close()
 
 
-def test_connect_con_webdriver_true_da_error_tecnico_y_cierra(
+def test_connect_con_webdriver_true_da_error_generico_sin_aviso_de_primer_login(
     tmp_path: Path,
 ) -> None:
     process = ProcessDouble()
@@ -414,17 +437,18 @@ def test_connect_con_webdriver_true_da_error_tecnico_y_cierra(
         tmp_path,
         launcher=launcher,
         playwright=playwright,
-        port_picker=lambda: 43109,
+        port_picker=lambda _: 43108,
     )
     session.start()
 
-    with pytest.raises(ChromeSessionError) as exc_info:
+    with pytest.raises(BrowserSessionError) as exc_info:
         try:
             session.connect()
         finally:
             session.close()
 
     assert "primer login" not in str(exc_info.value)
+    assert exc_info.value.hint == ""
     _assert_closed(
         process=process,
         playwright=playwright,

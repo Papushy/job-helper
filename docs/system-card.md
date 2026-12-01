@@ -31,7 +31,7 @@ Fuente: pyproject.toml, .gitignore, .env.example, .langfuse/docker-compose.yml
 
 ## Evaluación
 
-Suite de pytest (82 tests), ruff, import-linter y comprobación manual opcional del primer login. El registro local de trazas con Langfuse (30 días) sirve para revisar el comportamiento, no como prueba de conformidad.
+Suite de pytest (93 tests), ruff, import-linter y comprobación manual opcional del primer login. El registro local de trazas con Langfuse (30 días) sirve para revisar el comportamiento, no como prueba de conformidad.
 
 Fuente: README.md, tests/infrastructure/test_chrome_session.py, .env, .env.example
 
@@ -41,7 +41,7 @@ Fuente: README.md, tests/infrastructure/test_chrome_session.py, .env, .env.examp
 
 Los selectores de LinkedIn pueden cambiar; la cookie puede caducar; la detección de sesión es solo por cookie. Si se añade puntuación, habrá que revisar ai-act.md, dpia.md y security.md.
 
-Fuente: chrome_session.py, README.md, entrevista (2026-12-01)
+Fuente: session_policy.py, chrome_session.py, README.md, entrevista (2026-12-01)
 
 > **Hueco:** Sin revisión humana de las primeras ejecuciones todavía.
 
