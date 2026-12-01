@@ -11,12 +11,12 @@ job-helper es un paquete Python (`src/job_helper/`) gestionado con uv. La interf
 | Presentación | `notebooks/` | Prevista: `notebooks/daily.ipynb`. Llama a los casos de uso a través de `job_helper.composition`; no importa dominio ni infraestructura. |
 | Aplicación | `src/job_helper/application/` | Casos de uso y puertos. Puertos previstos: `OfferSource`, `OfferScorer` y `ProfileSummarizer`. |
 | Dominio | `src/job_helper/domain/` | Conceptos y reglas: `JobOffer`, criterios, filtro de exclusión, deduplicación y `VolumeBudget`. `HumanPacer` sigue previsto. |
-| Infraestructura | `src/job_helper/infrastructure/` | `browser/`: Chrome por CDP con Playwright y LinkedIn. `ai/`: LangChain y LangGraph con Ollama. `storage/`: ficheros locales. |
+| Infraestructura | `src/job_helper/infrastructure/` | `browser/`: Chrome por CDP con Playwright y LinkedIn. `ai/`: LangChain y LangGraph con Ollama. `storage/`: `criteria.py` lee el YAML de criterios y devuelve `Criteria`. |
 | Shared | `src/job_helper/shared/` | Catálogo y fábrica en `errors.py`. No importa dominio, aplicación ni infraestructura. |
 | Platform | Sin carpeta | Se crea `src/job_helper/platform/` si hace falta. |
 | Raíz de composición | `src/job_helper/composition.py` | Único sitio donde se crean las dependencias concretas. |
-| Pruebas | `tests/` | Suite actual: `tests/test_package.py`, `tests/test_local_templates.py`, `tests/test_dependencies.py`, `tests/test_import_linter.py`, `tests/domain/` y `tests/shared/`. Árbol paralelo previsto: `tests/application/` y `tests/infrastructure/`. |
-| Plantillas locales | `profile.example.md`, `criteria.example.yaml` | Raíz del repositorio, fuera de las capas. Texto de ejemplo con datos ficticios. `profile.md` y `criteria.yaml` no se versionan. |
+| Pruebas | `tests/` | Suite actual: `tests/test_package.py`, `tests/test_local_templates.py`, `tests/test_dependencies.py`, `tests/test_import_linter.py`, `tests/domain/`, `tests/shared/` y `tests/infrastructure/`. Las pruebas del cargador están en `tests/infrastructure/`. Árbol paralelo previsto: `tests/application/`. |
+| Plantillas locales | `profile.example.md`, `criteria.example.yaml` | Raíz del repositorio, fuera de las capas. Texto de ejemplo con datos ficticios. `criteria.example.yaml` trae `accepted_languages` en el primer nivel, `modality` en cada búsqueda (un texto en la primera, una lista en la segunda) y `exclusions.required_languages` vacío. `profile.md` y `criteria.yaml` no se versionan. |
 
 ## Módulos
 
@@ -37,6 +37,7 @@ Los modelos del dominio son modelos de pydantic: heredan `DomainModel` de `src/j
 | `src/job_helper/domain/exclusion.py` | `exclude_offer` devuelve `ExclusionDecision`. El orden es `title_words` (título), `description_words` (descripción), `technologies` (título y descripción), `seniority`, `companies`, `sectors`, `contract_types` (cada uno su campo), `language`, `modality` y `salary`. Gana la primera coincidencia. `language` mira `accepted_languages` en el título y, si hay texto, en la descripción. `modality` descarta `onsite` o `hybrid` cuando `contains_term` no encuentra ninguna ciudad de `preferences.locations` en la ubicación, vacía si falta. `salary` descarta cuando hay máximo y es menor que `preferences.salary.minimum`. Sin coincidencia, `discarded` es falso y `rule` queda vacío. El filtro no lee `exclusions.required_languages`. |
 | `src/job_helper/domain/deduplication.py` | `deduplicate_offers` conserva la primera oferta de cada ID de LinkedIn que no esté en los IDs vistos. Mantiene el orden, devuelve una tupla y no modifica el conjunto recibido. |
 | `src/job_helper/domain/volume_budget.py` | `volume_budget` parte de cero y copia `max_searches`, `max_offers_opened` y `max_profiles_visited` de `Limits`. No copia `fit_threshold`. Cada `record_search`, `record_offer_opened` y `record_profile_visited` devuelve otro presupuesto. La señal pasa a verdadero cuando la cuenta es mayor o igual que su máximo; pasada esa cuenta, la cuenta sigue subiendo y la señal sigue en verdadero. |
+| `src/job_helper/infrastructure/storage/criteria.py` | `load_criteria` lee el YAML de criterios y devuelve `Criteria`. La ruta por defecto es `criteria.yaml`. En cada búsqueda, `modality` (un texto o una lista) pasa a `modalities`. |
 
 ## Framework
 
@@ -45,6 +46,7 @@ Los modelos del dominio son modelos de pydantic: heredan `DomainModel` de `src/j
 | `notebooks/*.ipynb` | Presentación | Celdas delgadas: validan la entrada, invocan un caso de uso y muestran el resultado. |
 | `src/job_helper/infrastructure/ai/` | Infraestructura | LangChain y LangGraph solo se importan aquí. |
 | `src/job_helper/infrastructure/browser/` | Infraestructura | Playwright solo se importa aquí. |
+| `src/job_helper/infrastructure/storage/` | Infraestructura | PyYAML solo se importa aquí. |
 
 ## Intensidad y organización
 
@@ -68,7 +70,8 @@ def build_daily_shortlist(offers: OfferSource, scorer: OfferScorer):
 ## Errores de dominio
 
 - Cómo se entregan (excepciones o valores de error): excepciones, la forma natural de Python.
-- Dónde vive el catálogo: `src/job_helper/shared/errors.py`. `src/job_helper/domain/errors.py` deja de ser la ruta del catálogo. `REASONS` contiene `weights_sum`: `Kind.VALIDATION` y el mensaje `Los pesos de la rúbrica no suman 100.`
+- Dónde vive el catálogo: `src/job_helper/shared/errors.py`. `src/job_helper/domain/errors.py` deja de ser la ruta del catálogo. `REASONS` contiene `weights_sum`: `Kind.VALIDATION` y el mensaje `Los pesos de la rúbrica no suman 100.` El catálogo sigue teniendo solo `weights_sum`.
+- Error técnico de la carga: `CriteriaLoadError`, en `src/job_helper/infrastructure/storage/criteria.py`, con ruta, campo y causa.
 - `kind` además de VALIDATION, NOT_FOUND y CONFLICT: ninguno.
 - Qué se hace fuera del dominio (protocolo, logs, trazabilidad): el notebook muestra el mensaje del error de dominio; un error técnico se muestra sin detalles internos ni secretos.
 
@@ -80,12 +83,13 @@ Una sola forma en todos los módulos (R-ERR-05). Si no hay nada decidido, la nat
 - Comando: `uv run lint-imports`.
 - Tabla: `root_package = "job_helper"` e `include_external_packages = true`. Sin `[tool.importlinter]` el comando termina con código 1 y escribe «Could not read any configuration».
 
-`[[tool.importlinter.contracts]]` declara cuatro contratos:
+`[[tool.importlinter.contracts]]` declara cinco contratos:
 
 1. **Capas de job_helper** (`layers`). De más alta a más baja: `job_helper.infrastructure`, `job_helper.application`, `job_helper.domain`, `job_helper.shared`. `job_helper.shared` es la capa más baja. Una capa superior puede importar de una inferior. Una inferior no importa de una superior.
 2. **Independencia de adaptadores de infraestructura** (`independence`). `job_helper.infrastructure.browser`, `job_helper.infrastructure.ai` y `job_helper.infrastructure.storage` no se importan entre sí.
 3. **Sin LangChain ni LangGraph fuera de ai** (`forbidden`). `job_helper.domain`, `job_helper.application`, `job_helper.infrastructure.browser`, `job_helper.infrastructure.storage`, `job_helper.composition` y `job_helper.shared` no importan `langchain` ni `langgraph`.
 4. **Sin Playwright fuera de browser** (`forbidden`). `job_helper.domain`, `job_helper.application`, `job_helper.infrastructure.ai`, `job_helper.infrastructure.storage`, `job_helper.composition` y `job_helper.shared` no importan `playwright`.
+5. **Sin PyYAML fuera de storage** (`forbidden`). `job_helper.domain`, `job_helper.application`, `job_helper.infrastructure.browser`, `job_helper.infrastructure.ai`, `job_helper.composition` y `job_helper.shared` no importan `yaml`.
 
 El notebook no es un paquete Python: import-linter no lo analiza y sus imports se revisan a mano con la checklist (R-AGT-06).
 

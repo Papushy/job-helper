@@ -15,7 +15,12 @@ def test_runtime_pins() -> None:
         "jupyter": "1.1.1",
         "playwright": "1.65.2",
         "pydantic": "2.14.4",
+        "pyyaml": "6.0.4",
     }
     assert version("jupyter") == "1.1.1"
     assert version("playwright") == "1.65.2"
     assert version("pydantic") == "2.14.4"
+    assert version("PyYAML") == "6.0.4"
+
+    dev = data["dependency-groups"]["dev"]
+    assert "pyyaml" not in " ".join(dev).lower()
