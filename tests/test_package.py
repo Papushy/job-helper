@@ -10,5 +10,6 @@ def test_package_imports() -> None:
     import job_helper.infrastructure.ai
     import job_helper.infrastructure.browser
     import job_helper.infrastructure.storage
+    import job_helper.shared
 
     assert job_helper.__doc__ is not None

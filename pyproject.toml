@@ -8,9 +8,9 @@ authors = [
 ]
 requires-python = ">=3.13,<3.14"
 dependencies = [
-    "jupyter>=1.1.1",
-    "playwright>=1.65.2",
-    "pydantic>=2.14.4",
+    "jupyter==1.1.1",
+    "playwright==1.65.2",
+    "pydantic==2.14.4",
 ]
 
 [tool.ruff]
@@ -46,6 +46,7 @@ layers = [
     "job_helper.infrastructure",
     "job_helper.application",
     "job_helper.domain",
+    "job_helper.shared",
 ]
 
 [[tool.importlinter.contracts]]
@@ -66,6 +67,7 @@ source_modules = [
     "job_helper.infrastructure.browser",
     "job_helper.infrastructure.storage",
     "job_helper.composition",
+    "job_helper.shared",
 ]
 forbidden_modules = ["langchain", "langgraph"]
 
@@ -78,5 +80,6 @@ source_modules = [
     "job_helper.infrastructure.ai",
     "job_helper.infrastructure.storage",
     "job_helper.composition",
+    "job_helper.shared",
 ]
 forbidden_modules = ["playwright"]

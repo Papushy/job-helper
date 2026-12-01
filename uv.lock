@@ -550,9 +550,9 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "jupyter", specifier = ">=1.1.1" },
-    { name = "playwright", specifier = ">=1.65.2" },
-    { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "jupyter", specifier = "==1.1.1" },
+    { name = "playwright", specifier = "==1.65.2" },
+    { name = "pydantic", specifier = "==2.14.4" },
 ]
 
 [package.metadata.requires-dev]
