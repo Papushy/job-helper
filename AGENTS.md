@@ -1,6 +1,6 @@
 # job-helper
 
-Ayuda personal de búsqueda de empleo que recolecta y filtra ofertas de LinkedIn para una persona; objetivo previsto, lista diaria top 5 con scoring local.
+Guía para trabajar en este repositorio: documentos, comandos de verificación, flujo de trabajo e idioma.
 
 Objetivo, alcance y principios: [docs/CONSTITUTION.md](docs/CONSTITUTION.md).
 
