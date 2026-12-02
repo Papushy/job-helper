@@ -89,10 +89,18 @@ class ContextDouble:
         self.pages = [PageDouble(webdriver)]
         self._cookies = cookies
         self.cookies_calls = 0
+        self.new_page_calls = 0
+        self.created_pages: list[PageDouble] = []
 
     def cookies(self) -> list[dict[str, Any]]:
         self.cookies_calls += 1
         return self._cookies
+
+    def new_page(self) -> PageDouble:
+        self.new_page_calls += 1
+        page = PageDouble(webdriver=False)
+        self.created_pages.append(page)
+        return page
 
 
 class BrowserDouble:
@@ -454,3 +462,48 @@ def test_connect_con_webdriver_true_da_error_generico_sin_aviso_de_primer_login(
         playwright=playwright,
         port_file=tmp_path / "data" / "chrome-port",
     )
+
+
+def test_new_page_returns_playwright_page(tmp_path: Path) -> None:
+    process = ProcessDouble()
+    launcher = LauncherDouble([process])
+    playwright = PlaywrightDouble()
+    session = _make_session(
+        tmp_path,
+        launcher=launcher,
+        playwright=playwright,
+        port_picker=lambda _: 43109,
+    )
+    session.start()
+    session.connect()
+    port_file = tmp_path / "data" / "chrome-port"
+
+    page = session.new_page()
+
+    assert playwright.context.new_page_calls == 1
+    assert page is playwright.context.created_pages[0]
+    assert page is not playwright.context.pages[0]
+    assert isinstance(session, BrowserSession)
+    assert port_file.read_text(encoding="utf-8").strip() == "43109"
+    session.close()
+    assert not port_file.exists()
+
+
+def test_new_page_sin_sesion_conectada_da_browser_session_error(
+    tmp_path: Path,
+) -> None:
+    session = _make_session(
+        tmp_path,
+        launcher=LauncherDouble([ProcessDouble()]),
+        port_picker=lambda _: 43110,
+    )
+
+    with pytest.raises(BrowserSessionError):
+        session.new_page()
+
+    session.start()
+    session.connect()
+    session.close()
+
+    with pytest.raises(BrowserSessionError):
+        session.new_page()

@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+from typing import Final
+
 from job_helper.domain.criteria import Limits
 from job_helper.domain.model import DomainModel
+
+HARD_MAX_SEARCHES: Final = 3
+HARD_MAX_OFFERS_OPENED: Final = 30
+HARD_MAX_PROFILES_VISITED: Final = 3
 
 
 class VolumeBudget(DomainModel):
@@ -38,7 +44,13 @@ def volume_budget(limits: Limits) -> VolumeBudget:
         searches=0,
         offers_opened=0,
         profiles_visited=0,
-        max_searches=limits.max_searches,
-        max_offers_opened=limits.max_offers_opened,
-        max_profiles_visited=limits.max_profiles_visited,
+        max_searches=_clamp(limits.max_searches, HARD_MAX_SEARCHES),
+        max_offers_opened=_clamp(limits.max_offers_opened, HARD_MAX_OFFERS_OPENED),
+        max_profiles_visited=_clamp(
+            limits.max_profiles_visited, HARD_MAX_PROFILES_VISITED
+        ),
     )
+
+
+def _clamp(value: int, hard_max: int) -> int:
+    return min(max(value, 0), hard_max)

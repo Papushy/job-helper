@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>Empleos de backend | LinkedIn</title>
+  <style>.jobs-search-results__list-item { margin: 0; }</style>
+  <script>window.dataLayer = [];</script>
+</head>
+<body class="jobs-search">
+  <header class="global-nav">
+    <a class="global-nav__branding" href="/">LinkedIn</a>
+    <noscript>Activa JavaScript para ver más ofertas</noscript>
+  </header>
+  <main class="scaffold-layout__main">
+    <div class="jobs-search-results-list">
+      <ul class="jobs-search-results__list">
+        <li class="jobs-search-results__list-item occludable-update" data-job-id="4100000001">
+          <div class="job-card-container" data-job-id="4100000001" data-entity-urn="urn:li:jobPosting:4100000001">
+            <a class="job-card-container__link job-card-list__title" href="/jobs/view/4100000001/?refId=searchResults&amp;trackingId=abc123" data-control-id="x">
+              <span aria-hidden="true" class="visually-hidden">Promocionado</span>
+              Ingeniero backend
+            </a>
+            <span class="job-card-container__company-name">Ejemplo Software S.L.</span>
+            <ul class="job-card-container__metadata">
+              <li class="job-card-container__metadata-item">Madrid, España</li>
+              <li class="job-card-container__metadata-item">Hace 2 días</li>
+            </ul>
+          </div>
+          <p hidden>No cuentes esta línea oculta</p>
+        </li>
+        <article class="job-card" data-job-id="4100000002">
+          <a class="job-card__link" href="https://www.linkedin.com/jobs/view/4100000002?currentJobId=4100000002&amp;refId=x">
+            <h3 class="job-card__title">Desarrolladora full stack</h3>
+          </a>
+          <div class="job-card__company">Otra Empresa S.A.</div>
+          <div class="job-card__location">Barcelona, España</div>
+          <span style="display:none">Oculto</span>
+        </article>
+        <section class="job-card" data-job-id="4100000003">
+          <a class="job-card__link" href="/jobs/view/4100000003#fragmento">
+            <span>Data Engineer</span>
+          </a>
+          <span class="job-card__company">Datos Inc.</span>
+          <span class="job-card__location">Remoto, España</span>
+        </section>
+        <!-- duplicado del mismo id: no se repite -->
+        <div class="job-card job-card--duplicate" data-job-id="4100000001">
+          <a class="job-card__link" href="/jobs/view/4100000001">
+            Ingeniero backend (duplicado)
+          </a>
+          <span class="job-card__company">Ejemplo Software S.L.</span>
+        </div>
+        <!-- sin id: descartada -->
+        <li class="jobs-search-results__list-item">
+          <a class="job-card__link" href="/jobs/view/">Enlace sin id</a>
+          <span>Sin id no hay tarjeta</span>
+        </li>
+        <li class="jobs-search-results__list-item">
+          <a class="job-card__link" href="/jobs/search/?keywords=backend">No es una oferta</a>
+        </li>
+      </ul>
+    </div>
+    <script>document.write("Ingeniero backend oculto en script");</script>
+  </main>
+</body>
+</html>

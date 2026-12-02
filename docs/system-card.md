@@ -31,7 +31,7 @@ El modelo local de Ollama está previsto y no integrado; cuando llegue su issue,
 
 ## Evaluación
 
-Suite de pytest (93 tests), ruff, import-linter y comprobación manual opcional del primer login. El registro local de trazas con Langfuse (30 días) sirve para revisar el comportamiento, no como prueba de conformidad.
+Suite de pytest (268 tests), ruff, import-linter y comprobación manual opcional del primer login. El registro local de trazas con Langfuse (30 días) sirve para revisar el comportamiento, no como prueba de conformidad.
 
 Fuente: README.md, tests/infrastructure/test_chrome_session.py, .env, .env.example
 
