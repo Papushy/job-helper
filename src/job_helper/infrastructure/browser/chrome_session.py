@@ -186,6 +186,21 @@ class ChromeSession:
         self._port = None
         self._lease.release()
 
+    def new_page(self) -> Any:
+        """Abre una página nueva en la sesión conectada.
+
+        Requiere haber conectado con ``connect`` y no haber cerrado;
+        sin sesión conectada lanza ``BrowserSessionError``. Devuelve
+        la ``Page`` de Playwright del contexto; no escribe en la
+        página ni hace acciones en LinkedIn. No cambia
+        ``BrowserSession`` ni el arrendamiento del puerto.
+        """
+        if self._context is None:
+            raise BrowserSessionError(
+                message="No hay sesión de navegador conectada.",
+            )
+        return self._context.new_page()
+
     def _startup_process_alive(self, process: Any) -> bool:
         """Comprueba, en un margen breve, que el proceso sigue vivo."""
         for check in range(_STARTUP_CHECK_ATTEMPTS):
