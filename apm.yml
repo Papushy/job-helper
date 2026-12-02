@@ -25,3 +25,5 @@ executables:
   allow:
     venturars/delivery-workflow#2.5.0:
       mcp: true
+    venturars/delivery-workflow#2.7.0:
+      mcp: true
