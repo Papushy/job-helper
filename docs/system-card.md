@@ -9,7 +9,7 @@ Herramienta local en Python que abre un Chrome controlado por CDP, recoge oferta
 
 Fuente: README.md, pyproject.toml, chrome_session.py, entrevista (2026-12-01)
 
-> **Hueco:** No hay despliegue multiusuario ni servicio remoto.
+No hay despliegue multiusuario ni servicio remoto: el sistema se ejecuta solo en el Mac de la persona que lo configura (docs/CONSTITUTION.md, «Alcance»).
 
 ## Uso previsto y fuera de uso
 
@@ -19,15 +19,15 @@ Fuente: README.md, pyproject.toml, chrome_session.py, entrevista (2026-12-01)
 
 Fuente: entrevista (2026-12-01), README.md
 
-> **Hueco:** No hay política de uso compartido.
+No hay política de uso compartido: el uso es individual y compartir la herramienta o sus datos locales queda fuera del alcance declarado.
 
 ## Modelos y datos
 
-No hay dependencias de IA en el manifiesto hoy. Los datos son ofertas públicas de LinkedIn y el perfil local de la persona (profile.md, ignorado). Langfuse guarda trazas locales con retención de 30 días. No hay model-card ni data-card: no hay modelo propio ni dataset de entrenamiento.
+No hay dependencias de IA en el manifiesto hoy. Los datos son ofertas públicas de LinkedIn y el perfil local de la persona (profile.md, ignorado). Langfuse v4.90.0 guarda trazas locales con retención de 30 días. No hay model-card ni data-card: no hay modelo propio ni dataset de entrenamiento.
 
 Fuente: pyproject.toml, .gitignore, .env.example, .langfuse/docker-compose.yml
 
-> **Hueco:** El modelo Ollama previsto todavía no está integrado.
+El modelo local de Ollama está previsto y no integrado; cuando llegue su issue, se revisa esta ficha junto con ai-act.md, dpia.md y security.md.
 
 ## Evaluación
 
@@ -35,7 +35,7 @@ Suite de pytest (93 tests), ruff, import-linter y comprobación manual opcional 
 
 Fuente: README.md, tests/infrastructure/test_chrome_session.py, .env, .env.example
 
-> **Hueco:** No hay métricas de calidad de la selección de ofertas todavía.
+No hay métricas de calidad de la selección de ofertas: la evaluación actual es la suite de tests y la revisión manual de los resultados por la persona.
 
 ## Limitaciones y riesgos
 
@@ -43,6 +43,6 @@ Los selectores de LinkedIn pueden cambiar; la cookie puede caducar; la detecció
 
 Fuente: session_policy.py, chrome_session.py, README.md, entrevista (2026-12-01)
 
-> **Hueco:** Sin revisión humana de las primeras ejecuciones todavía.
+La revisión humana de las primeras ejecuciones está pendiente de realizar: el primer login es manual por diseño y la persona revisa las primeras recogidas antes de confiar en los filtros.
 
 Documento orientativo: no certifica cumplimiento ni es asesoramiento jurídico.

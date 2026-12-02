@@ -1,16 +1,14 @@
 <!-- setup-compliance sha256=5cc06304df494500e78372edeb78cf29b34bf02d9138fd77041103a76bcdb467 -->
 # Clasificación según el AI Act
 
-Reglamento (UE) 2024/1689, CELEX 32024R1689. Fecha: 2026-12-01.
+Reglamento (UE) 2024/1689, CELEX 32024R1689. Fecha: 2026-12-01 · Revisión: 2026-12-02.
 
 ## Sistema evaluado
 
 - **Descripción:** Herramienta local que recoge y filtra ofertas de LinkedIn para una persona. Hoy no hay dependencias de IA en el manifiesto: la puntuación con modelo local está prevista en el plan, no implementada.
-- **Rol de la persona responsable:** responsable del despliegue, la persona que configura y ejecuta el proyecto en su Mac. Proveedor: no declarado.
+- **Rol de la persona responsable:** responsable del despliegue, la persona que configura y ejecuta el proyecto en su Mac. Proveedor: ninguno; el sistema no se comercializa ni se pone en servicio para terceros. docs/CONSTITUTION.md declara el rol en el tratamiento de datos (responsable).
 
-Fuente: pyproject.toml, README.md y entrevista (2026-12-01)
-
-> **Hueco:** No hay declaración formal de proveedor ni de rol en docs/CONSTITUTION.md.
+Fuente: pyproject.toml, README.md, docs/CONSTITUTION.md y entrevista (2026-12-01)
 
 ## Categoría propuesta
 
@@ -32,7 +30,7 @@ Fuente: entrevista (2026-12-01)
 
 Fuente: entrevista (2026-12-01), guía de clasificación de la skill
 
-> **Hueco:** Si se añade puntuación de ofertas con modelo local, hay que repetir los pasos 3 y 5.
+Si se añade puntuación de ofertas con modelo local, hay que repetir los pasos 3 y 5: la finalidad del sistema cambia.
 
 ## Obligaciones asociadas
 

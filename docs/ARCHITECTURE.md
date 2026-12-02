@@ -1,6 +1,6 @@
 # Mapa de capas
 
-Estas rutas son la única referencia válida para ubicar archivos.
+Estas rutas son la única referencia válida para ubicar archivos. El mapa se adapta al árbol que ya hay; no reorganiza carpetas. Objetivo, alcance y principios del proyecto: [docs/CONSTITUTION.md](CONSTITUTION.md).
 
 job-helper es un paquete Python (`src/job_helper/`) gestionado con uv. La interfaz prevista es un notebook de Jupyter. Las piezas marcadas como «prevista» llegan en issues posteriores; su ruta ya está fijada aquí.
 
@@ -17,6 +17,7 @@ job-helper es un paquete Python (`src/job_helper/`) gestionado con uv. La interf
 | Raíz de composición | `src/job_helper/composition.py` | Único sitio donde se crean las dependencias concretas. |
 | Pruebas | `tests/` | Suite actual: `tests/test_package.py`, `tests/test_local_templates.py`, `tests/test_dependencies.py`, `tests/test_import_linter.py`, `tests/domain/`, `tests/shared/` y `tests/infrastructure/`. Las pruebas del cargador, la sesión de Chrome y el arrendamiento del puerto están en `tests/infrastructure/`; las de la política de sesión, en `tests/domain/`. Árbol paralelo previsto: `tests/application/`. |
 | Plantillas locales | `profile.example.md`, `criteria.example.yaml` | Raíz del repositorio, fuera de las capas. Texto de ejemplo con datos ficticios. `criteria.example.yaml` trae `accepted_languages` en el primer nivel, `modality` en cada búsqueda (un texto en la primera, una lista en la segunda) y `exclusions.required_languages` vacío. `profile.md` y `criteria.yaml` no se versionan. |
+| Herramientas locales | `.langfuse/`, `.docs-rag/`, `.opencode/`, `.agents/`, `apm_modules/`, `.env`, `.delivery-workflow.yml` | delivery-workflow 2.7.0, sus skills, el RAG local de documentación y el monitoreo local de Langfuse v4.90.0. Fuera de las capas; no son código del proyecto. Todo queda ignorado por git salvo `.delivery-workflow.yml`, versionada con `mode: simple`. |
 
 ## Módulos
 
@@ -72,6 +73,25 @@ def build_daily_shortlist(offers: OfferSource, scorer: OfferScorer):
 
     return execute
 ```
+
+## Vocabulario de operaciones
+
+Verbos del negocio con los que se nombran casos de uso, métodos, rutas y clientes de API (R-EST-09, R-EST-10). Antes de nombrar una operación, busca aquí su término; si no está, añádelo.
+
+- Verbo de lectura: `load` (la configuración local se carga, no se consulta).
+
+| Módulo | Operación | Qué significa en el negocio | Caso de uso y ruta |
+| --- | --- | --- | --- |
+| `job_helper` | excluir (`exclude`) | Descartar una oferta que incumple los criterios locales | `exclude_offer`, `src/job_helper/domain/exclusion.py` |
+| `job_helper` | deduplicar (`deduplicate`) | Conservar la primera oferta de cada ID de LinkedIn no visto | `deduplicate_offers`, `src/job_helper/domain/deduplication.py` |
+| `job_helper` | presupuestar volumen (`volume budget`) | Contar búsquedas, ofertas abiertas y perfiles visitados hasta su límite | `volume_budget`, `src/job_helper/domain/volume_budget.py` |
+| `job_helper` | pausar (`pace`) | Calcular pausas de ritmo humano antes y entre pasos | `startup_delay`, `between_steps_delay`, `reading_delay`, `src/job_helper/domain/human_pacer.py` |
+| `job_helper` | decidir sesión (`decide session`) | Veredicto de la sesión de LinkedIn: aceptada, automatización detectada o primer login | `decide_session`, `src/job_helper/domain/session_policy.py` |
+| `job_helper` | cargar criterios (`load criteria`) | Leer el YAML local y devolver `Criteria` | `load_criteria`, `src/job_helper/infrastructure/storage/criteria.py` |
+| `job_helper` | arrendar puerto (`lease port`) | Reservar el puerto local de depuración y su fichero, y liberarlos | `LocalPortLease.reserve`, `LocalPortLease.release`, `src/job_helper/infrastructure/browser/port_lease.py` |
+| `job_helper` | sesión de navegador (`browser session`) | Arrancar, conectar, primer login manual y cerrar el navegador controlado | `BrowserSession.start`, `connect`, `first_login`, `close`, `src/job_helper/application/browser_session.py` |
+| `job_helper` | preseleccionar (`shortlist`) — prevista | Lista diaria de hasta cinco ofertas que mejor encajan con el perfil | `build_daily_shortlist`, caso de uso previsto en `src/job_helper/application/` |
+| `job_helper` | puntuar (`score`) — prevista | Puntuación local del encaje de una oferta con el modelo de Ollama | puerto `OfferScorer` previsto en `src/job_helper/application/` |
 
 ## Errores de dominio
 

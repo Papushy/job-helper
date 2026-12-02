@@ -14,7 +14,7 @@ Fecha: 2026-12-01.
 
 Fuente: README.md, .gitignore, .env.example, chrome_session.py
 
-> **Hueco:** No se listan copias de seguridad ni su ubicación.
+Decisión: no hay copias de seguridad. Los ficheros reales (.env, .job-helper/, data/, output/, profile.md, criteria.yaml y .langfuse/) solo existen en el Mac de la persona y están ignorados por git; su pérdida es aceptable porque el repositorio conserva las plantillas (`profile.example.md`, `criteria.example.yaml`) para recrear la configuración.
 
 ## Actores
 
@@ -27,7 +27,7 @@ Fuente: README.md, .gitignore, .env.example, chrome_session.py
 
 Fuente: entrevista (2026-12-01), README.md, .env.example
 
-> **Hueco:** No hay otros usuarios ni perfiles de acceso definidos.
+No hay otros usuarios ni perfiles de acceso: el sistema es de una sola persona, en local y sin servicio remoto (docs/CONSTITUTION.md, «Alcance»).
 
 ## Amenazas y mitigaciones
 
@@ -42,14 +42,14 @@ Fuente: entrevista (2026-12-01), README.md, .env.example
 
 Fuente: chrome_session.py, port_lease.py, session_policy.py, .env.example, .langfuse/docker-compose.yml, entrevista (2026-12-01)
 
-> **Hueco:** T-01 y T-02 quedan por mitigar cuando se añada el modelo local.
+T-01 y T-02 no tienen mitigación completa porque todavía no hay IA implementada: se revisan en la issue que integre Ollama con LangChain en `src/job_helper/infrastructure/ai/` (docs/ARCHITECTURE.md).
 
 ## Riesgo residual
 
-Queda el riesgo de que la sesión de LinkedIn expire o de que cambien los selectores de la página; la persona debe revisar las primeras ejecuciones. Las amenazas de IA sin implementar quedan como hueco hasta la issue de Ollama.
+Queda el riesgo de que la sesión de LinkedIn expire o de que cambien los selectores de la página; la persona debe revisar las primeras ejecuciones. Las amenazas de IA sin implementar quedan abiertas hasta la issue de Ollama.
 
 Fuente: entrevista (2026-12-01), README.md
 
-> **Hueco:** No hay una persona designada para aceptar el riesgo residual.
+La persona que configura y usa el proyecto, única usuaria e interesada, acepta el riesgo residual.
 
 Documento orientativo: no certifica cumplimiento ni es asesoramiento jurídico.
