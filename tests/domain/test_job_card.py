@@ -439,6 +439,7 @@ def test_no_personal_data_or_extra_fields_collected() -> None:
         "modality",
         "url",
         "description",
+        "hiring_contact",
         "salary",
         "seniority",
         "contract_type",
@@ -447,6 +448,8 @@ def test_no_personal_data_or_extra_fields_collected() -> None:
     for offer in offers:
         assert set(offer.model_dump()) == allowed
         assert offer.description is None
+        # RF-05: la tarjeta no rellena el contacto de contratación.
+        assert offer.hiring_contact is None
         assert offer.salary is None
         assert offer.seniority is None
         assert offer.contract_type is None

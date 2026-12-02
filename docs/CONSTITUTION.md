@@ -20,6 +20,7 @@ Entra: una persona en su Mac; ofertas de LinkedIn; perfil local; criterios local
 ## Datos personales
 
 - **Rol en el tratamiento:** responsable
-- **Interesados:** solo la persona que configura y usa el proyecto; no se tratan datos de menores de 14 años; las ofertas públicas no se tratan como datos personales de terceros salvo indicación contraria
+- **Interesados:** la persona que configura y usa el proyecto y, desde la issue #18, las personas de terceros que aparecen en las ofertas leídas: reclutadores y equipos de contratación. Las ofertas públicas que mencionan personas sí se tratan como datos personales de terceros: su carácter profesional y su publicidad no excluyen el tratamiento (respuesta CL-01, 2026-12-02). No se tratan datos de menores de 14 años.
+- **Base jurídica:** interés legítimo (RGPD 6.1.f) — la búsqueda de empleo de la persona usuaria. El test de tres partes (considerando 47) está documentado en docs/dpia.md.
 - **Categorías especiales:** no
-- **Estado de la DPIA:** hecha (2026-12-02)
+- **Estado de la DPIA:** hecha (2026-12-02), revalidada (2026-12-02) por la issue #18 al entrar los reclutadores como terceros
