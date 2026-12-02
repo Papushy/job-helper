@@ -14,9 +14,9 @@ Fuente: docs/CONSTITUTION.md, sección «Datos personales»
 
 ## 1. Descripción del tratamiento y sus fines
 
-La finalidad confirmada es recoger y filtrar ofertas de LinkedIn para una persona, en su propio Mac. El perfil se guarda en un fichero local ignorado por git. No se toman decisiones sobre personas. Plazos de conservación decididos: `profile.md` y `criteria.yaml` se conservan en la máquina de la persona hasta que los edita o borra a mano, sin borrado automático; las ofertas leídas no se persisten (la deduplicación usa un conjunto de IDs en memoria por ejecución); las trazas de Langfuse se conservan 30 días.
+La finalidad confirmada es recoger y filtrar ofertas de LinkedIn para una persona, en su propio Mac. El perfil se guarda en un fichero local ignorado por git. No se toman decisiones sobre personas. Plazos de conservación decididos: `profile.md` y `criteria.yaml` se conservan en la máquina de la persona hasta que los edita o borra a mano, sin borrado automático; las ofertas leídas no se persisten (la deduplicación usa un conjunto de IDs en memoria por ejecución); el log de ejecuciones (`data/runs.jsonl`) y el fichero de bloqueo (`data/run-block`) se conservan en `data/`, ignorado por git, hasta que la persona los borra a mano, sin borrado automático; las trazas de Langfuse se conservan 30 días.
 
-Fuente: entrevista (2026-12-01), README.md, .env.example, .gitignore, src/job_helper/domain/deduplication.py, .langfuse/docker-compose.yml
+Fuente: entrevista (2026-12-01), README.md, .env.example, .gitignore, src/job_helper/domain/deduplication.py, src/job_helper/application/run_brake.py, src/job_helper/infrastructure/storage/run_block.py, src/job_helper/infrastructure/storage/run_log.py, .langfuse/docker-compose.yml
 
 ## 2. Necesidad y proporcionalidad
 
@@ -41,12 +41,12 @@ El único interesado es la persona que configura y usa el proyecto, así que pro
 
 | Riesgo | Medida | Estado |
 | --- | --- | --- |
-| Campos de más | Solo los campos que pide la rúbrica; plantillas ficticias versionadas | revisar |
-| Cookie o secretos en registros | .env y .job-helper/ ignorados; errores sin valores de cookie | implementado en chrome_session.py |
+| Campos de más | Solo los campos que pide la rúbrica; plantillas ficticias versionadas; el log de ejecuciones recoge solo las claves de su contrato y la URL sin consulta ni fragmento | revisar |
+| Cookie o secretos en registros | .env, .job-helper/ y data/ ignorados; errores sin valores de cookie; el log de ejecuciones solo recoge señal, fechas, límites, URLs saneadas y el resultado final; el fichero de bloqueo solo recoge señal y fecha | implementado en chrome_session.py, run_brake.py, run_block.py y run_log.py |
 | Conservación sin borrado automático | Plazos documentados en la sección 1; la persona borra los ficheros locales a mano cuando deja de buscar | documentado |
 | Puntuación sin revisar | Repetir la DPIA al añadir modelo local | pendiente hasta la issue de Ollama |
 
-Fuente: chrome_session.py, .gitignore, entrevista (2026-12-01), revisión de la PR #13 (2026-12-02)
+Fuente: chrome_session.py, run_brake.py, run_block.py, run_log.py, .gitignore, entrevista (2026-12-01), revisión de la PR #13 (2026-12-02)
 
 La persona responsable, única interesada y usuaria, da por revisadas estas medidas al cerrar los huecos de este documento en la PR #13 (2026-12-02).
 
