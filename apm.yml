@@ -3,27 +3,26 @@ version: 1.0.0
 description: APM project for job-helper
 author: xFNighTMaRe
 targets:
-- opencode
+  - opencode
 dependencies:
   apm:
-  - venturars/delivery-workflow
+    - venturars/delivery-workflow
   mcp: []
 includes: auto
 scripts: {}
 lifecycle:
   post-install:
-  - type: command
-    description: Restaurar modelos tras apm install (setup-auto-configure-models)
-    command: node .agents/skills/configure-models/scripts/post-apm-apply.mjs
-    timeoutSec: 90
+    - type: command
+      description: Restaurar modelos tras apm install (setup-auto-configure-models)
+      command: node .agents/skills/configure-models/scripts/post-apm-apply.mjs
+      timeoutSec: 90
   post-update:
-  - type: command
-    description: Restaurar modelos tras apm update (setup-auto-configure-models)
-    command: node .agents/skills/configure-models/scripts/post-apm-apply.mjs
-    timeoutSec: 90
+    - type: command
+      description: Restaurar modelos tras apm update (setup-auto-configure-models)
+      command: node .agents/skills/configure-models/scripts/post-apm-apply.mjs
+      timeoutSec: 90
 executables:
   allow:
-    venturars/delivery-workflow#2.5.0:
-      mcp: true
-    venturars/delivery-workflow#2.7.0:
-      mcp: true
+    venturars/delivery-workflow:
+      mcp:
+        eur-lex: sha256:c339cbeae6e70ffe14564d6f0cc587dd374e819b0bc542bd0c45cfaef4b71cc2
