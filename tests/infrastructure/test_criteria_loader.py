@@ -13,6 +13,7 @@ from yaml import YAMLError
 
 from job_helper.domain.criteria import Criteria
 from job_helper.domain.modality import Modality
+from job_helper.domain.seniority import Seniority
 from job_helper.infrastructure.storage.criteria import CriteriaLoadError, load_criteria
 from job_helper.shared.errors import DomainError, Kind
 
@@ -70,6 +71,43 @@ def test_load_example_template() -> None:
     assert criteria.accepted_languages == ("español", "inglés")
     assert criteria.exclusions.required_languages == ()
     assert criteria.preferences.modality == Modality.REMOTE
+
+
+def test_example_template_loads_desired_seniority_mid() -> None:
+    criteria = load_criteria(CRITERIA_EXAMPLE)
+    assert criteria.preferences.desired_seniority is Seniority.MID
+
+
+def test_missing_desired_seniority_raises_with_field_name(tmp_path: Path) -> None:
+    document = _read_example_document()
+    del document["preferences"]["desired_seniority"]
+    path = _write_criteria(tmp_path, "criteria.yaml", document)
+    with pytest.raises(CriteriaLoadError) as exc_info:
+        load_criteria(path)
+    _assert_load_error(
+        exc_info.value,
+        path=path,
+        field="preferences.desired_seniority",
+        cause_type=ValidationError,
+    )
+
+
+@pytest.mark.parametrize("value", ["principal", "jr", "Senior"])
+def test_desired_seniority_outside_the_three_levels_is_rejected(
+    tmp_path: Path, value: str
+) -> None:
+    document = _read_example_document()
+    document["preferences"]["desired_seniority"] = value
+    path = _write_criteria(tmp_path, "criteria.yaml", document)
+    with pytest.raises(CriteriaLoadError) as exc_info:
+        load_criteria(path)
+    _assert_load_error(
+        exc_info.value,
+        path=path,
+        field="preferences.desired_seniority",
+        cause_type=ValidationError,
+        forbidden=(value,),
+    )
 
 
 def test_empty_modality_list(tmp_path: Path) -> None:

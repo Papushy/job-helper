@@ -9,6 +9,8 @@ authors = [
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "jupyter==1.1.1",
+    "langgraph-checkpoint-sqlite==3.1.3",
+    "mem0ai==2.2.1",
     "playwright==1.65.2",
     "pydantic==2.14.4",
     "pyyaml==6.0.4",
@@ -66,7 +68,6 @@ source_modules = [
     "job_helper.application",
     "job_helper.infrastructure.browser",
     "job_helper.infrastructure.storage",
-    "job_helper.composition",
     "job_helper.shared",
 ]
 forbidden_modules = ["langchain", "langgraph"]
@@ -79,7 +80,6 @@ source_modules = [
     "job_helper.application",
     "job_helper.infrastructure.ai",
     "job_helper.infrastructure.storage",
-    "job_helper.composition",
     "job_helper.shared",
 ]
 forbidden_modules = ["playwright"]
@@ -92,7 +92,6 @@ source_modules = [
     "job_helper.application",
     "job_helper.infrastructure.browser",
     "job_helper.infrastructure.ai",
-    "job_helper.composition",
     "job_helper.shared",
 ]
 forbidden_modules = ["yaml"]

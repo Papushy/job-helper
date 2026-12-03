@@ -18,13 +18,27 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import Final
 
+from job_helper.domain.job_offer import CompanyTrustSignal
 from job_helper.domain.model import DomainModel
-from job_helper.domain.text_match import normalize
+from job_helper.domain.text_match import contains_term, normalize
 
 _DESCRIPTION_HEADING: Final = normalize("Descripción")
 _HIRING_TEAM_HEADING: Final = normalize("Conoce al equipo de contratación")
 
 _WHITESPACE_RE: Final = re.compile(r"\s+")
+
+_NUMBER: Final = r"\d+(?:[.,]\d{3})*"
+_EMPLOYEES_RE: Final = re.compile(
+    rf"(?<!\w)({_NUMBER})(?:\s*[-–]\s*({_NUMBER}))?\s+empleados(?!\w)",
+    re.IGNORECASE,
+)
+_COMPANY_AGE_RE: Final = re.compile(
+    r"(?<!\w)fundada\s+en\s+\d{4}(?!\d)",
+    re.IGNORECASE,
+)
+_VERIFIED_TERMS: Final = ("verificada", "verified")
+_AGENCY_TERMS: Final = ("agencia de selección", "consultora")
+_REPOST_TERMS: Final = ("republicada", "reposted")
 
 _HEADING_TAGS: Final = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
 _HIDDEN_TAGS: Final = frozenset({"script", "style", "noscript"})
@@ -104,10 +118,15 @@ _BLOCK_TAGS: Final = frozenset(
 
 
 class OfferDetail(DomainModel):
-    """Texto visible de la descripción y del equipo de contratación."""
+    """Campos derivados del detalle: descripción, contacto, señales y tamaño.
+
+    El texto de la página fuera de estas secciones no se conserva (RF-20).
+    """
 
     description: str | None = None
     hiring_contact: str | None = None
+    company_trust_signals: tuple[CompanyTrustSignal, ...] = ()
+    company_size: tuple[int, int] | None = None
 
 
 def extract_offer_detail(html: str) -> OfferDetail:
@@ -126,9 +145,12 @@ def extract_offer_detail(html: str) -> OfferDetail:
     builder.close()
 
     units = _collect_units(builder.root)
+    signals, size = _trust_signals_and_size(_outside_text(units))
     return OfferDetail(
         description=_section_text(units, _DESCRIPTION_HEADING),
         hiring_contact=_section_text(units, _HIRING_TEAM_HEADING),
+        company_trust_signals=signals,
+        company_size=size,
     )
 
 
@@ -277,6 +299,60 @@ def _collect_units(root: _Node) -> list[_Unit]:
     _walk_units(root, sink, False)
     sink.break_line()
     return sink.units
+
+
+def _outside_text(units: list[_Unit]) -> str:
+    """Texto visible fuera de las secciones de descripción y de contacto."""
+    skipping = False
+    kept: list[str] = []
+    for unit in units:
+        if unit.is_heading:
+            normalized = normalize(unit.text)
+            skipping = normalized in (_DESCRIPTION_HEADING, _HIRING_TEAM_HEADING)
+            if skipping:
+                continue
+        elif skipping:
+            continue
+        kept.append(unit.text)
+    return " ".join(kept)
+
+
+def _trust_signals_and_size(
+    text: str,
+) -> tuple[tuple[CompanyTrustSignal, ...], tuple[int, int] | None]:
+    """Detecta las señales de RF-06 y el tamaño de empresa en el texto dado.
+
+    Las señales salen en el orden de RF-06; el tamaño, del primer «N empleados»
+    o «A–B empleados» que aparezca.
+    """
+    signals: list[CompanyTrustSignal] = []
+    if _has_any_term(text, _VERIFIED_TERMS):
+        signals.append("verified_page")
+    employees = _EMPLOYEES_RE.search(text)
+    if employees is not None:
+        signals.append("employee_count")
+    if _COMPANY_AGE_RE.search(text) is not None:
+        signals.append("company_age")
+    if _has_any_term(text, _AGENCY_TERMS):
+        signals.append("recruitment_agency_or_consultancy")
+    if _has_any_term(text, _REPOST_TERMS):
+        signals.append("repost")
+    size = _employee_range(employees) if employees is not None else None
+    return tuple(signals), size
+
+
+def _has_any_term(text: str, terms: tuple[str, ...]) -> bool:
+    return any(contains_term(text, term) for term in terms)
+
+
+def _employee_range(match: re.Match[str]) -> tuple[int, int]:
+    low = _to_int(match.group(1))
+    high = _to_int(match.group(2)) if match.group(2) is not None else low
+    return low, high
+
+
+def _to_int(value: str) -> int:
+    return int(re.sub(r"[.,]", "", value))
 
 
 def _section_text(units: list[_Unit], heading: str) -> str | None:

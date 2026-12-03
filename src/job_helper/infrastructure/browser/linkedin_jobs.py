@@ -88,6 +88,8 @@ class LinkedInJobSearch:
             update={
                 "description": detail.description,
                 "hiring_contact": detail.hiring_contact,
+                "company_trust_signals": detail.company_trust_signals,
+                "company_size": detail.company_size,
             }
         )
 

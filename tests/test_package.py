@@ -4,7 +4,7 @@
 def test_package_imports() -> None:
     import job_helper
     import job_helper.application
-    import job_helper.composition
+    import job_helper.bootstrap
     import job_helper.domain
     import job_helper.infrastructure
     import job_helper.infrastructure.ai

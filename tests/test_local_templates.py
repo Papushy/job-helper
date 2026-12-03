@@ -146,6 +146,7 @@ def test_criteria_example_matches_contract() -> None:
         assert exclusions[key], f"La lista de exclusión «{key}» está vacía"
 
     assert data["preferences"]["modality"] == "remote"
+    assert data["preferences"]["desired_seniority"] == "mid"
     assert data["preferences"]["company_trust_signals"] == TRUST_SIGNALS
     assert data["rules"]["company_trust_signals"] == TRUST_SIGNALS
     assert data["rules"]["missing_salary_does_not_penalize"] is True

@@ -2,8 +2,18 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from job_helper.domain.modality import Modality
 from job_helper.domain.model import DomainModel
+
+CompanyTrustSignal = Literal[
+    "verified_page",
+    "employee_count",
+    "company_age",
+    "recruitment_agency_or_consultancy",
+    "repost",
+]
 
 
 class AnnualSalary(DomainModel):
@@ -24,3 +34,5 @@ class JobOffer(DomainModel):
     seniority: str | None = None
     contract_type: str | None = None
     sector: str | None = None
+    company_trust_signals: tuple[CompanyTrustSignal, ...] = ()
+    company_size: tuple[int, int] | None = None

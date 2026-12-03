@@ -2,8 +2,33 @@
 
 from collections.abc import Callable
 
-from job_helper.domain.criteria import Criteria, Exclusions
+import pytest
+from pydantic import ValidationError
+
+from job_helper.domain.criteria import Criteria, Exclusions, Preferences
 from job_helper.domain.modality import Modality
+from job_helper.domain.seniority import Seniority
+
+
+def test_desired_seniority_is_required_in_preferences() -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        Preferences(  # type: ignore[call-arg]
+            locations=("Madrid",),
+            salary={"minimum": 36000, "desired": 50000},
+            modality=Modality.REMOTE,
+            company_size=(),
+            company_trust_signals=(),
+        )
+    assert "desired_seniority" in str(exc_info.value)
+
+
+@pytest.mark.parametrize("level", list(Seniority))
+def test_desired_seniority_accepts_the_three_levels(
+    criteria: Callable[..., Criteria],
+    level: Seniority,
+) -> None:
+    preferences = criteria().preferences.model_copy(update={"desired_seniority": level})
+    assert criteria(preferences=preferences).preferences.desired_seniority is level
 
 
 def test_criteria_round_trip(

@@ -55,6 +55,7 @@ from job_helper.domain.human_pacer import (
 from job_helper.domain.job_offer import JobOffer
 from job_helper.domain.modality import Modality
 from job_helper.domain.risk_signal import RiskSignal, detect_risk
+from job_helper.domain.seniority import Seniority
 from job_helper.domain.volume_budget import (
     HARD_MAX_OFFERS_OPENED,
     HARD_MAX_PROFILES_VISITED,
@@ -1191,6 +1192,67 @@ def test_open_offer_without_team_block_leaves_hiring_contact_none() -> None:
     assert offer.hiring_contact is None
 
 
+# RF-06: `open_offer` copia señales y tamaño del detalle a la oferta. HTML
+# ficticio en línea; los textos de señal fuera de «Descripción» y de contacto.
+
+_DETAIL_WITH_SIGNALS = """<main>
+  <section class="topcard">
+    <h1>Ingeniero backend</h1>
+    <p>Empresa Ficticia S.L. · Sevilla, España</p>
+    <p>Empresa verificada</p>
+    <p>Fundada en 2015 · 51–200 empleados</p>
+  </section>
+  <h2>Descripción</h2>
+  <p>Desarrollar APIs en Python. Empresa verificada con 900 empleados.</p>
+  <h2>Acerca de la empresa</h2>
+  <p>Republicada hace dos semanas.</p>
+</main>"""
+
+_DETAIL_WITHOUT_SIGNALS = """<main>
+  <h2>Descripción</h2>
+  <p>Desarrollar APIs en Python.</p>
+  <h2>Requisitos</h2>
+  <p>Tres años de experiencia.</p>
+</main>"""
+
+
+def test_open_offer_copies_trust_signals_and_size_from_detail() -> None:
+    card = _card("4100000021", title="Ingeniero backend", company="Empresa Ficticia")
+    page = PageDouble(url=_SEARCH_URL, contents={card.url: _DETAIL_WITH_SIGNALS})
+
+    offer = _search(page, sleeper=FakeSleeper()).open_offer(card, brake=BrakeDouble())
+
+    assert offer.company_trust_signals == (
+        "verified_page",
+        "employee_count",
+        "company_age",
+        "repost",
+    )
+    assert offer.company_size == (51, 200)
+    # Los campos de tarjeta y la descripción se conservan junto a los nuevos.
+    assert offer.linkedin_id == card.linkedin_id
+    assert offer.title == card.title
+    assert offer.description == (
+        "Desarrollar APIs en Python. Empresa verificada con 900 empleados."
+    )
+    assert offer.hiring_contact is None
+    # La tarjeta de entrada no se modifica.
+    assert card.company_trust_signals == ()
+    assert card.company_size is None
+
+
+def test_open_offer_without_signals_or_size_gives_empty_list_and_none() -> None:
+    # CB-09 en el adaptador: sin señales ni tamaño en el detalle, no es error.
+    card = _card("4100000022", title="Analista", company="Empresa Ficticia")
+    page = PageDouble(url=_SEARCH_URL, contents={card.url: _DETAIL_WITHOUT_SIGNALS})
+
+    offer = _search(page, sleeper=FakeSleeper()).open_offer(card, brake=BrakeDouble())
+
+    assert offer.company_trust_signals == ()
+    assert offer.company_size is None
+    assert offer.description == "Desarrollar APIs en Python."
+
+
 def test_card_excluded_before_open_never_navigates() -> None:
     # Escenario 1: excluida por título con los datos de la tarjeta.
     cards = (
@@ -1606,6 +1668,7 @@ def _criteria() -> Criteria:
             locations=("Madrid",),
             salary=SalaryPreference(minimum=36000, desired=50000),
             modality=Modality.REMOTE,
+            desired_seniority=Seniority.MID,
             company_size=(CompanySize(minimum=11, maximum=50),),
             company_trust_signals=(),
         ),
