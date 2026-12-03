@@ -23,6 +23,16 @@ class CriteriaLoadError(Exception):
         super().__init__(". ".join(parts))
 
 
+class FileCriteriaSource:
+    """Satisface el puerto `CriteriaSource` con el cargador de `load_criteria`."""
+
+    def __init__(self, path: str | Path = "criteria.yaml") -> None:
+        self._path = Path(path)
+
+    def load(self) -> Criteria:
+        return load_criteria(self._path)
+
+
 def load_criteria(path: str | Path = "criteria.yaml") -> Criteria:
     criteria_path = Path(path)
 

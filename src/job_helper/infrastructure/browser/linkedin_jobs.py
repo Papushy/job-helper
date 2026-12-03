@@ -67,7 +67,7 @@ class LinkedInJobSearch:
         self._page.wait_for_load_state(self._wait_until)
         text = self._page.content()
         self._sleeper(reading_delay(text))
-        return extract_job_cards(self._page.content())
+        return extract_job_cards(text)
 
     def open_offer(self, card: JobOffer, *, brake: RunBrake) -> JobOffer:
         """Abre el detalle de la tarjeta de solo lectura y enriquece la oferta.
@@ -88,6 +88,8 @@ class LinkedInJobSearch:
             update={
                 "description": detail.description,
                 "hiring_contact": detail.hiring_contact,
+                "company_trust_signals": detail.company_trust_signals,
+                "company_size": detail.company_size,
             }
         )
 

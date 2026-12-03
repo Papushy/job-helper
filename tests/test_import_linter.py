@@ -31,10 +31,12 @@ def test_shared_layer_and_forbidden() -> None:
         "job_helper.application",
         "job_helper.infrastructure.browser",
         "job_helper.infrastructure.ai",
-        "job_helper.composition",
         "job_helper.shared",
     ):
         assert module in yaml_contract["source_modules"]
+    for contract in contracts:
+        assert "job_helper.bootstrap" not in contract.get("source_modules", [])
+        assert "job_helper.composition" not in contract.get("source_modules", [])
     assert "job_helper.infrastructure.storage" not in yaml_contract["source_modules"]
 
     independence_name = "Independencia de adaptadores de infraestructura"

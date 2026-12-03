@@ -8,6 +8,7 @@ from pydantic import model_validator
 
 from job_helper.domain.modality import Modality
 from job_helper.domain.model import DomainModel
+from job_helper.domain.seniority import Seniority
 from job_helper.shared.errors import fail
 
 
@@ -39,6 +40,7 @@ class Preferences(DomainModel):
     locations: tuple[str, ...]
     salary: SalaryPreference
     modality: Modality
+    desired_seniority: Seniority
     company_size: tuple[CompanySize, ...]
     company_trust_signals: tuple[str, ...]
 

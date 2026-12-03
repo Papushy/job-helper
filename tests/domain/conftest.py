@@ -19,6 +19,7 @@ from job_helper.domain.criteria import (
 )
 from job_helper.domain.job_offer import JobOffer
 from job_helper.domain.modality import Modality
+from job_helper.domain.seniority import Seniority
 
 _TRUST_SIGNALS: tuple[str, ...] = (
     "verified_page",
@@ -106,6 +107,7 @@ def criteria(exclusions: Callable[..., Exclusions]) -> Callable[..., Criteria]:
                 locations=("Madrid",),
                 salary=SalaryPreference(minimum=36000, desired=50000),
                 modality=Modality.REMOTE,
+                desired_seniority=Seniority.MID,
                 company_size=(
                     CompanySize(minimum=11, maximum=50),
                     CompanySize(minimum=51, maximum=200),

@@ -40,6 +40,8 @@ preferences:
     desired: 50000
   # Modalidad de trabajo preferida
   modality: remote
+  # Seniority deseado: junior, mid o senior
+  desired_seniority: mid
   # Rangos de tamaño de empresa aceptables (número de empleados)
   company_size:
     -

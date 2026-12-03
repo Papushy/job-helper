@@ -270,10 +270,244 @@ def test_extract_is_pure_and_returns_optional_texts() -> None:
     assert extract_offer_detail(DETAIL_FULL) == detail
     assert detail.model_config["frozen"] is True
     assert detail.model_config["extra"] == "forbid"
-    assert set(detail.model_dump()) == {"description", "hiring_contact"}
+    assert set(detail.model_dump()) == {
+        "description",
+        "hiring_contact",
+        "company_trust_signals",
+        "company_size",
+    }
     assert isinstance(detail.description, str)
     assert isinstance(detail.hiring_contact, str)
 
 
 def test_empty_document_yields_empty_detail() -> None:
     assert extract_offer_detail("") == OfferDetail()
+
+
+# RF-06: señales de confianza y tamaño fuera de las secciones de descripción
+# y de contacto. HTML ficticio; las señales de la cabecera, de «Beneficios» y de
+# «Acerca de la empresa» cuentan; las mismas palabras dentro de «Descripción»
+# o de «Conoce al equipo de contratación» no.
+
+DETAIL_SIGNALS_OUTSIDE = """<main>
+  <section class="topcard">
+    <h1>Ingeniera de datos</h1>
+    <p>Empresa Ficticia S.L. · Sevilla, España</p>
+    <p>Empresa verificada</p>
+    <p>Fundada en 2015 · 51–200 empleados</p>
+  </section>
+  <h2>Descripción</h2>
+  <p>Empresa verificada con 900 empleados, fundada en 1990.</p>
+  <h2>Beneficios</h2>
+  <p>Consultora de selección para proyectos de datos.</p>
+  <h2>Conoce al equipo de contratación</h2>
+  <p>Ana Ruiz · Agencia de selección</p>
+  <h2>Acerca de la empresa</h2>
+  <p>Republicada hace dos semanas.</p>
+</main>"""
+
+
+SENTINEL = "CENTINELA-FICTICIO-7731"
+
+DETAIL_WITH_SENTINEL = f"""<main>
+  <div class="ticket">
+    <h1>Ingeniero de datos</h1>
+    <p>Ejemplo Software S.L. · Valencia · {SENTINEL}</p>
+  </div>
+  <h2>Descripción</h2>
+  <p>Modelado de datos y pipelines.</p>
+  <h2>Beneficios</h2>
+  <p>Horario flexible. {SENTINEL}</p>
+  <h2>Conoce al equipo de contratación</h2>
+  <p>Carmen Ficticia · Responsable de selección</p>
+  <h2>Acerca de la empresa</h2>
+  <p>Empresa verificada con 30 empleados. {SENTINEL}</p>
+</main>"""
+
+
+def test_only_derived_fields_are_kept() -> None:
+    """RF-20: el detalle guarda solo los campos derivados y no el texto de la página.
+
+    El centinela aparece fuera de las secciones de descripción y contacto. No
+    debe quedar en ningún campo del resultado.
+    """
+    detail = extract_offer_detail(DETAIL_WITH_SENTINEL)
+
+    assert set(OfferDetail.model_fields) == {
+        "description",
+        "hiring_contact",
+        "company_trust_signals",
+        "company_size",
+    }
+    assert set(detail.model_dump()) == set(OfferDetail.model_fields)
+    assert detail.description == "Modelado de datos y pipelines."
+    assert detail.company_size == (30, 30)
+    assert detail.company_trust_signals == ("verified_page", "employee_count")
+
+    for value in detail.model_dump().values():
+        assert SENTINEL not in str(value)
+    assert SENTINEL not in repr(detail)
+
+
+def test_extracts_trust_signals_and_size_outside_description() -> None:
+    detail = extract_offer_detail(DETAIL_SIGNALS_OUTSIDE)
+
+    assert detail.company_trust_signals == (
+        "verified_page",
+        "employee_count",
+        "company_age",
+        "recruitment_agency_or_consultancy",
+        "repost",
+    )
+    # El primer «N empleados» fuera de las secciones: 51–200, no el 900 de la
+    # descripción.
+    assert detail.company_size == (51, 200)
+    # Las secciones de descripción y contacto siguen extrayendo su texto.
+    assert (
+        detail.description == "Empresa verificada con 900 empleados, fundada en 1990."
+    )
+    assert detail.hiring_contact == "Ana Ruiz · Agencia de selección"
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        # Todas las señales y el tamaño, solo dentro de la descripción
+        (
+            "<h2>Descripción</h2>"
+            "<p>Empresa verificada, 51–200 empleados, fundada en 2015, "
+            "agencia de selección, republicada y consultora.</p>"
+            "<h2>Beneficios</h2><p>Teletrabajo.</p>"
+        ),
+        # Las mismas señales, solo dentro del contacto de contratación
+        (
+            "<h2>Conoce al equipo de contratación</h2>"
+            "<p>Empresa verificada, 51–200 empleados, fundada en 2015, "
+            "agencia de selección, republicada y consultora.</p>"
+            "<h2>Beneficios</h2><p>Teletrabajo.</p>"
+        ),
+    ],
+)
+def test_signals_inside_excluded_sections_are_ignored(block: str) -> None:
+    detail = extract_offer_detail(block)
+
+    assert detail.company_trust_signals == ()
+    assert detail.company_size is None
+
+
+def test_signal_outside_excluded_sections_counts_when_only_mention() -> None:
+    # Un único mención fuera de las dos secciones basta para la señal.
+    html = (
+        "<h2>Descripción</h2><p>Desarrollar APIs.</p>"
+        "<h2>Acerca de la empresa</h2><p>Empresa verificada.</p>"
+    )
+    detail = extract_offer_detail(html)
+
+    assert detail.company_trust_signals == ("verified_page",)
+    assert detail.company_size is None
+
+
+# RF-06, palabras completas: «verificada» o «verified», sin distinguir
+# mayúsculas, como palabra entera.
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Empresa VERIFICADA", ("verified_page",)),
+        ("Company Verified by LinkedIn", ("verified_page",)),
+        ("empresa verified", ("verified_page",)),
+        ("Empresa verificadas", ()),
+        ("Empresa no verificable", ()),
+        ("Empresa reverificada", ()),
+        ("Fundada en 2015", ("company_age",)),
+        ("fundada en 2015", ("company_age",)),
+        ("Fundada en el 2015", ()),
+        ("Fundada en 20150", ()),
+        ("Fundada en 201", ()),
+        ("Republicada", ("repost",)),
+        ("REPOSTED recently", ("repost",)),
+        ("No republicada en otra plataforma", ("repost",)),
+        ("Consultora de datos", ("recruitment_agency_or_consultancy",)),
+        ("CONSULTORA", ("recruitment_agency_or_consultancy",)),
+        ("consultoría de datos", ()),
+        ("Agencia de selección técnica", ("recruitment_agency_or_consultancy",)),
+        # `contains_term` ignora tildes en ambos lados, como en el resto del dominio.
+        ("agencia de seleccion", ("recruitment_agency_or_consultancy",)),
+    ],
+)
+def test_signal_keywords_match_whole_words_case_insensitive(
+    text: str, expected: tuple[str, ...]
+) -> None:
+    html = f"<h2>Acerca de la empresa</h2><p>{text}</p>"
+
+    assert extract_offer_detail(html).company_trust_signals == expected
+
+
+def test_employee_count_requires_the_word_empleados_after_number() -> None:
+    assert extract_offer_detail("<p>250 empleados</p>").company_trust_signals == (
+        "employee_count",
+    )
+    assert extract_offer_detail("<p>250 personas</p>").company_trust_signals == ()
+    assert extract_offer_detail("<p>250 empleadosx</p>").company_trust_signals == ()
+    assert extract_offer_detail("<p>empleados 250</p>").company_trust_signals == ()
+
+
+# RF-06, regla de rangos: «A–B empleados» da (A, B); un número N da (N, N).
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("11–50 empleados", (11, 50)),
+        ("11-50 empleados", (11, 50)),
+        ("11 - 50 empleados", (11, 50)),
+        ("1.000–5.000 empleados", (1000, 5000)),
+        ("1,000 - 5,000 empleados", (1000, 5000)),
+        ("250 empleados", (250, 250)),
+        ("1.200 empleados", (1200, 1200)),
+        ("Más de 500 empleados", (500, 500)),
+    ],
+)
+def test_size_range_and_single_number(text: str, expected: tuple[int, int]) -> None:
+    html = f"<h2>Acerca de la empresa</h2><p>{text}</p>"
+    detail = extract_offer_detail(html)
+
+    assert detail.company_size == expected
+    assert detail.company_trust_signals == ("employee_count",)
+
+
+def test_size_takes_first_employee_mention_outside_sections() -> None:
+    html = (
+        "<p>11–50 empleados</p>"
+        "<h2>Beneficios</h2><p>Hasta 500 empleados en el grupo.</p>"
+    )
+
+    assert extract_offer_detail(html).company_size == (11, 50)
+
+
+# CB-09: sin señales ni tamaño en el HTML → lista vacía y tamaño nulo, sin error.
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        "",
+        "   ",
+        "<html><body><p>Sin señales en esta página.</p></body></html>",
+        # HTML de detalle ficticio sin señales ni tamaño
+        DETAIL_NO_TEAM,
+    ],
+)
+def test_no_signals_gives_empty_list_and_null_size(html: str) -> None:
+    detail = extract_offer_detail(html)
+
+    assert detail.company_trust_signals == ()
+    assert detail.company_size is None
+
+
+def test_empty_detail_defaults_for_signals_and_size() -> None:
+    detail = OfferDetail()
+
+    assert detail.company_trust_signals == ()
+    assert detail.company_size is None
