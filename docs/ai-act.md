@@ -5,7 +5,7 @@ Reglamento (UE) 2024/1689, CELEX 32024R1689. Fecha: 2026-12-01 · Revisión: 202
 
 ## Sistema evaluado
 
-- **Descripción:** Herramienta local que recoge, filtra y puntúa ofertas de LinkedIn para una persona. La puntuación es determinista: no usa modelos ni azar, y valora ofertas contra el perfil. La memoria semántica (Mem0) usa la API de OpenCode para el chat y los embeddings; el chat por defecto es `opencode-go/hy4-flash` y el embedding, `text-embedding-3-small`.
+- **Descripción:** Herramienta local que recoge, filtra y puntúa ofertas de LinkedIn para una persona. La puntuación es determinista: no usa modelos ni azar, y valora ofertas contra el perfil. La memoria semántica (Mem0) usa la API de OpenCode para los embeddings; el chat queda configurado (por defecto `opencode-go/hy4-flash`), pero el guardado no lo llama, y el embedding es `text-embedding-3-small`.
 - **Rol de la persona responsable:** responsable del despliegue, la persona que configura y ejecuta el proyecto en su Mac. Proveedor: ninguno; el sistema no se comercializa ni se pone en servicio para terceros. docs/CONSTITUTION.md declara el rol en el tratamiento de datos (responsable).
 
 Fuente: pyproject.toml, README.md, docs/CONSTITUTION.md y entrevista (2026-12-01); issue #20: fit_score.py, semantic_memory.py, bootstrap/daily_shortlist.py (2026-12-03)

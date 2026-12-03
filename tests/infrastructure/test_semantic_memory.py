@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+import job_helper
 from job_helper.application.semantic_memory import OfferMemory, SemanticMemory
 from job_helper.infrastructure.ai import semantic_memory as module
 from job_helper.infrastructure.ai.semantic_memory import (
@@ -34,11 +35,20 @@ FAKE_PROFILE = "PERFIL-FICTICIO: Python y SQL. Contacto interno: no aplica."
 FAKE_CONTACT = "Contacto Ficticio Dominguez"
 
 
-class FakeMem0:
-    """Doble de `mem0.Memory`: registra las llamadas en orden."""
+FAKE_ADD_RESULT: dict[str, Any] = {
+    "results": [{"id": "mem-ficticio-1", "event": "ADD"}]
+}
 
-    def __init__(self) -> None:
+
+class FakeMem0:
+    """Doble de `mem0.Memory`: registra las llamadas en orden.
+
+    `add_result` es lo que devuelve `add`; por defecto, un resultado con ID.
+    """
+
+    def __init__(self, add_result: Any = FAKE_ADD_RESULT) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        self._add_result = add_result
 
     def add(
         self,
@@ -46,10 +56,20 @@ class FakeMem0:
         *,
         user_id: str,
         metadata: dict[str, Any] | None = None,
-    ) -> None:
+        infer: bool = True,
+    ) -> Any:
         self.calls.append(
-            ("add", {"messages": messages, "user_id": user_id, "metadata": metadata})
+            (
+                "add",
+                {
+                    "messages": messages,
+                    "user_id": user_id,
+                    "metadata": metadata,
+                    "infer": infer,
+                },
+            )
         )
+        return self._add_result
 
     def delete_all(self, *, user_id: str) -> None:
         self.calls.append(("delete_all", {"user_id": user_id}))
@@ -159,6 +179,67 @@ def test_offer_without_description_gets_placeholder() -> None:
     assert "Sin descripción." in text
 
 
+def test_profile_and_offer_are_added_with_infer_false() -> None:
+    """R1: perfil y oferta se guardan sin inferencia, con el texto original."""
+    fake = FakeMem0()
+    memory = Mem0SemanticMemory(fake)
+
+    memory.remember_profile(FAKE_PROFILE)
+    memory.remember_offer(_offer())
+
+    adds = [kwargs for name, kwargs in fake.calls if name == "add"]
+    assert len(adds) == 2
+    assert all(kwargs["infer"] is False for kwargs in adds)
+
+    profile_add, offer_add = adds
+    assert profile_add["user_id"] == PROFILE_USER_ID
+    assert profile_add["messages"] == [{"role": "user", "content": FAKE_PROFILE}]
+    assert offer_add["user_id"] == OFFERS_USER_ID
+    assert offer_add["messages"] == [
+        {
+            "role": "user",
+            "content": (
+                "Título: Analista de datos\n"
+                "Descripción: Descripción ficticia del puesto."
+            ),
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "add_result",
+    [
+        {"results": []},
+        {},
+        None,
+        {"results": [{"event": "NONE"}]},
+    ],
+)
+@pytest.mark.parametrize(
+    ("save", "subject"),
+    [
+        (lambda memory: memory.remember_profile(FAKE_PROFILE), "el perfil"),
+        (lambda memory: memory.remember_offer(_offer()), "la oferta"),
+    ],
+    ids=["profile", "offer"],
+)
+def test_empty_add_result_raises_naming_the_datum(
+    add_result: Any, save: Any, subject: str
+) -> None:
+    """R2: sin resultado con ID, el error nombra el dato y no trae texto ni clave."""
+    memory = Mem0SemanticMemory(FakeMem0(add_result=add_result))
+
+    with pytest.raises(SemanticMemoryError) as excinfo:
+        save(memory)
+
+    message = str(excinfo.value)
+    assert subject in message
+    assert FAKE_KEY not in message
+    assert FAKE_PROFILE not in message
+    assert "Descripción ficticia" not in message
+    assert "Título" not in message
+
+
 class _CapturingMemoryClass:
     """Doble de `mem0.Memory` que guarda la config y el valor de telemetría."""
 
@@ -266,6 +347,78 @@ def test_telemetry_is_set_before_mem0_is_imported(tmp_path: Path) -> None:
     )
 
     assert result.stdout.strip().splitlines()[-1] == "False"
+
+
+_SRC_DIR = Path(job_helper.__file__).resolve().parents[1]
+_REPORT_MEM0_DIR = (
+    "import os\n"
+    "import job_helper.infrastructure.ai.semantic_memory\n"
+    "import mem0.memory.setup as setup\n"
+    "print(os.environ['MEM0_DIR'])\n"
+    "print(setup.mem0_dir)\n"
+)
+
+
+def _run_in_new_process(
+    cwd: Path, home: Path, code: str, *, mem0_dir: str | None = None
+) -> list[str]:
+    """Ejecuta `code` en un intérprete nuevo, con `cwd` y `HOME` temporales.
+
+    Quita `MEM0_DIR` del entorno heredado; `mem0_dir` la fija solo si se pasa.
+    Devuelve las dos últimas líneas de la salida.
+    """
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in {"MEM0_DIR", "MEM0_TELEMETRY"}
+    }
+    env["HOME"] = str(home)
+    env["PYTHONPATH"] = str(_SRC_DIR)
+    if mem0_dir is not None:
+        env["MEM0_DIR"] = mem0_dir
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=120,
+    )
+    return result.stdout.strip().splitlines()[-2:]
+
+
+def test_mem0_dir_is_set_before_mem0_is_imported(tmp_path: Path) -> None:
+    """R3 y CB-11: en un proceso nuevo, Mem0 deja su configuración en data/mem0.
+
+    Usa el Mem0 real instalado, sin red: al importarse crea su carpeta de
+    configuración en el directorio de trabajo, no en `~/.mem0`.
+    """
+    cwd = tmp_path / "trabajo"
+    home = tmp_path / "home"
+    cwd.mkdir()
+    home.mkdir()
+
+    output = _run_in_new_process(cwd, home, _REPORT_MEM0_DIR)
+
+    assert output == ["data/mem0", "data/mem0"]
+    assert (cwd / "data" / "mem0").is_dir()
+    assert not (home / ".mem0").exists()
+
+
+def test_mem0_dir_overrides_the_environment(tmp_path: Path) -> None:
+    """CB-10: un `MEM0_DIR` previo en el entorno no cambia la ruta de Mem0."""
+    cwd = tmp_path / "trabajo"
+    home = tmp_path / "home"
+    cwd.mkdir()
+    home.mkdir()
+    ajena = tmp_path / "ajena"
+
+    output = _run_in_new_process(cwd, home, _REPORT_MEM0_DIR, mem0_dir=str(ajena))
+
+    assert output == ["data/mem0", "data/mem0"]
+    assert (cwd / "data" / "mem0").is_dir()
+    assert not ajena.exists()
 
 
 def test_embedding_model_is_fixed_and_qdrant_default_is_localhost() -> None:

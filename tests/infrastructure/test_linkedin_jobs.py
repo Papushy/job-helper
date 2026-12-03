@@ -506,6 +506,25 @@ def test_collect_cards_empty_string_content() -> None:
     assert result == ()
 
 
+def test_collect_cards_reads_page_html_once() -> None:
+    cards = (
+        ("4100000001", "Analista 1", "Datos Uno"),
+        ("4100000002", "Analista 2", "Datos Dos"),
+    )
+    page = PageDouble(content=_cards_html(cards), url=_SEARCH_URL)
+
+    offers = _search(page, sleeper=FakeSleeper()).collect_cards(
+        _SEARCH_URL, brake=BrakeDouble()
+    )
+
+    # El HTML se lee una sola vez y la pausa y la extracción usan ese texto.
+    assert page.content_calls == 1
+    assert [offer.linkedin_id for offer in offers] == [
+        "4100000001",
+        "4100000002",
+    ]
+
+
 def test_collect_offers_empty_page_advances_no_offers() -> None:
     page = PageDouble(content=_fixture("linkedin_jobs_empty.html"), url=_SEARCH_URL)
     offers, result = _search(page, sleeper=FakeSleeper()).collect_offers(
@@ -1450,7 +1469,7 @@ def test_risk_and_blocked_errors_propagate_on_detail_open() -> None:
     assert [u for u, _ in page_blocked.goto_calls if "/jobs/view/" in u] == [
         _view_url("4100000001")
     ]
-    assert page_blocked.content_calls == 2  # solo las lecturas de la búsqueda
+    assert page_blocked.content_calls == 1  # solo la lectura de la búsqueda
     assert budget_blocked.offers_opened == 0
 
 

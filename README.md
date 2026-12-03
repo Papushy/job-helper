@@ -2,7 +2,7 @@
 
 job-helper es una ayuda personal para la búsqueda de empleo. El dominio modela la oferta de LinkedIn, los criterios, el filtro de exclusión, la deduplicación por ID de LinkedIn, el presupuesto de volumen con límites duros, la construcción de URLs de búsqueda de LinkedIn (`build_search_url`), la extracción de tarjetas de oferta desde HTML (`extract_job_cards`), la extracción del detalle de oferta (`extract_offer_detail`), el cálculo de pausas humanas (`startup_delay`, `between_steps_delay`, `reading_delay`) y la detección de señales de riesgo (`detect_risk`), la puntuación determinista de cada oferta (`score_offer`) y la selección de la shortlist (`select_shortlist`). El `sleep` real vive en infraestructura (`job_helper.infrastructure.browser.sleep`), junto con la sesión de Chrome (`ChromeSession`) y la recolección de solo lectura (`LinkedInJobSearch`). La aplicación tiene el freno de ejecuciones (`RunBrake`) y sus puertos, incluido `OfferSource`, y el caso de uso diario `build_daily_shortlist`. El notebook sigue previsto. El paquete Python está en `src/job_helper/`. Las capas y sus fronteras están en `docs/ARCHITECTURE.md`.
 
-El objetivo es una lista diaria con las cinco ofertas de LinkedIn que mejor encajan con el perfil de la persona: un Chrome controlado desde el código por CDP, una puntuación determinista de cada oferta, una memoria semántica con Mem0 y un notebook de Jupyter como interfaz. La memoria usa la API de OpenCode para el chat y los embeddings. Esa API sustituye al modelo local de Ollama que estaba previsto, así que el coste deja de ser cero en esas partes. La sesión de Chrome, la recolección de solo lectura de ofertas y la shortlist diaria ya existen en el código; el notebook llega en una issue posterior.
+El objetivo es una lista diaria con las cinco ofertas de LinkedIn que mejor encajan con el perfil de la persona: un Chrome controlado desde el código por CDP, una puntuación determinista de cada oferta, una memoria semántica con Mem0 y un notebook de Jupyter como interfaz. La memoria usa la API de OpenCode para los embeddings; el chat queda configurado, pero el guardado no lo llama. Esa API sustituye al modelo local de Ollama que estaba previsto, así que el coste deja de ser cero en esas partes. La sesión de Chrome, la recolección de solo lectura de ofertas y la shortlist diaria ya existen en el código; el notebook llega en una issue posterior.
 
 ## Perfil y criterios
 
@@ -95,17 +95,18 @@ finally:
 La shortlist guarda estos datos en `data/`, que git ignora:
 
 - `data/offer-state.sqlite`: el ID de LinkedIn y el estado de cada oferta vista. No guarda descripciones.
-- `data/mem0-qdrant/`: los vectores de la memoria semántica, que son los hechos que el modelo extrae de cada oferta, y sus metadatos locales (ID de LinkedIn, empresa, URL y total de encaje de cada oferta). Lo guarda el Qdrant de `.mem0/`, que escucha solo en `127.0.0.1:6334`.
-- `data/mem0_history.db`: el historial de Mem0, con los mismos textos y metadatos.
+- `data/mem0-qdrant/`: los vectores de la memoria semántica, con el texto original del perfil y de cada oferta evaluada, y sus metadatos locales (ID de LinkedIn, empresa, URL y total de encaje de cada oferta). Lo guarda el Qdrant de `.mem0/`, que escucha solo en `127.0.0.1:6334`. Mem0 no extrae hechos de esos textos.
+- `data/mem0_history.db`: el historial de Mem0, con las mismas operaciones y los mismos textos y metadatos.
+- `data/mem0/`: la configuración de Mem0 (`config.json`). `MEM0_DIR` la fija a esta carpeta, y no a `~/.mem0/`.
 - `data/runs.jsonl` y `data/run-block`: el log de ejecuciones y el fichero de bloqueo, como antes. Cada ejecución de la shortlist deja su registro en el log.
 
-A la API de OpenCode van el texto del perfil, el título y la descripción de cada oferta evaluada, para el chat y los embeddings. El ID de LinkedIn, la empresa, la URL y el total de encaje no se envían a la API: se guardan como metadatos locales en Mem0. Qdrant conserva los hechos extraídos de cada oferta y sus metadatos, y el historial local (`data/mem0_history.db`) conserva el texto enviado; ambos durante 30 días. El perfil se guarda en la memoria, y cada ejecución reemplaza la copia anterior. El contacto de contratación (`hiring_contact`) no sale de la máquina: no entra en ningún texto enviado, en la memoria, en el estado, en los errores ni en los logs. La telemetría de Mem0 está desactivada en el código.
+A la API de OpenCode van el texto del perfil, el título y la descripción de cada oferta evaluada, para los embeddings. El chat no recibe ese texto al guardar, porque Mem0 se llama sin inferencia. El ID de LinkedIn, la empresa, la URL y el total de encaje no se envían a la API: se guardan como metadatos locales en Mem0. Qdrant y el historial local (`data/mem0_history.db`) conservan el texto original de cada oferta evaluada y sus metadatos, durante 30 días. El perfil se guarda en la memoria, y cada ejecución reemplaza la copia anterior. El contacto de contratación (`hiring_contact`) no sale de la máquina: no entra en ningún texto enviado, en la memoria, en el estado, en los errores ni en los logs. La telemetría de Mem0 está desactivada en el código.
 
 No hay borrado automático. La persona borra los datos a mano cuando pasan 30 días desde la evaluación de una oferta. Esta versión solo permite borrar la memoria entera, no oferta a oferta. Para borrarla:
 
 ```bash
 docker compose -f .mem0/docker-compose.yml down
-rm -rf data/mem0-qdrant data/mem0_history.db
+rm -rf data/mem0-qdrant data/mem0_history.db data/mem0
 ```
 
 `down` para Qdrant y no borra nada: los datos quedan en `data/mem0-qdrant` hasta que los borras con `rm`. La memoria escribe solo en `data/`; no hay copias fuera de esa carpeta. Para que la shortlist vuelva a puntuar las ofertas ya vistas, borra también `data/offer-state.sqlite`.

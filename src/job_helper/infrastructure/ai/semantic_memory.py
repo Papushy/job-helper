@@ -13,10 +13,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-# Mem0 lee MEM0_TELEMETRY en tiempo de importación (mem0/memory/telemetry.py),
-# así que debe fijarse antes de `from mem0 import Memory`. Asignación directa:
-# RF-25 exige no depender del entorno de la persona.
+# Mem0 lee MEM0_TELEMETRY y MEM0_DIR en tiempo de importación
+# (mem0/memory/telemetry.py y mem0/memory/setup.py), así que deben fijarse antes
+# de `from mem0 import Memory`. Asignación directa: RF-25 y RF-28 exigen no
+# depender del entorno de la persona. MEM0_DIR deja la configuración en data/.
 os.environ["MEM0_TELEMETRY"] = "False"
+os.environ["MEM0_DIR"] = "data/mem0"
 
 from mem0 import Memory  # noqa: E402
 
@@ -81,6 +83,7 @@ class _Mem0Client(Protocol):
         *,
         user_id: str,
         metadata: dict[str, Any] | None = None,
+        infer: bool = True,
     ) -> Any: ...
 
     def delete_all(self, *, user_id: str) -> Any: ...
@@ -97,15 +100,17 @@ class Mem0SemanticMemory:
         self._memory = memory
 
     def remember_profile(self, text: str) -> None:
-        """Borra el registro previo del perfil y guarda `text`."""
+        """Borra el registro previo del perfil y guarda `text` sin inferencia."""
         try:
             self._memory.delete_all(user_id=PROFILE_USER_ID)
-            self._memory.add(
+            result = self._memory.add(
                 [{"role": "user", "content": text}],
                 user_id=PROFILE_USER_ID,
+                infer=False,
             )
         except Exception as cause:
             raise _memory_error("el perfil", cause) from None
+        _stored_or_raise(result, "el perfil")
 
     def remember_offer(self, record: OfferMemory) -> None:
         """Guarda la oferta puntuada, sin contacto de contratación.
@@ -115,7 +120,7 @@ class Mem0SemanticMemory:
         locales de Mem0, no en el texto enviado.
         """
         try:
-            self._memory.add(
+            result = self._memory.add(
                 [{"role": "user", "content": _offer_text(record)}],
                 user_id=OFFERS_USER_ID,
                 metadata={
@@ -124,9 +129,11 @@ class Mem0SemanticMemory:
                     "url": record.url,
                     "total": record.total,
                 },
+                infer=False,
             )
         except Exception as cause:
             raise _memory_error("la oferta", cause) from None
+        _stored_or_raise(result, "la oferta")
 
 
 def _offer_text(record: OfferMemory) -> str:
@@ -139,6 +146,17 @@ def _memory_error(subject: str, cause: BaseException) -> SemanticMemoryError:
     return SemanticMemoryError(
         f"La memoria semántica no pudo guardar {subject} ({type(cause).__name__})."
     )
+
+
+def _stored_or_raise(result: Any, subject: str) -> None:
+    """Falla si Mem0 no devuelve ningún resultado con ID para el dato guardado."""
+    results = result.get("results") if isinstance(result, Mapping) else None
+    if not isinstance(results, list) or not any(
+        isinstance(item, Mapping) and item.get("id") for item in results
+    ):
+        raise SemanticMemoryError(
+            f"La memoria semántica no confirmó que guardó {subject}."
+        )
 
 
 def build_mem0_memory(settings: AiSettings, *, history_db_path: Path) -> Memory:

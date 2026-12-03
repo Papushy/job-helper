@@ -12,7 +12,7 @@ Fecha: 2026-12-01 · Revisión: 2026-12-03 (issue #20).
 | Perfil y criterios reales | profile.md y criteria.yaml (ignorados) | Contienen los datos de búsqueda de la persona |
 | Clave de la API de OpenCode | .env (ignorado) | Permite usar la API de OpenCode, con coste por uso |
 | Servicios locales | Langfuse y Qdrant de la memoria en 127.0.0.1 | Procesan trazas y los vectores de la memoria |
-| Perfil, descripciones de ofertas y memoria | data/mem0-qdrant, data/mem0_history.db y data/offer-state.sqlite (ignorados) | Copias del texto del perfil y de las ofertas evaluadas; las descripciones se conservan 30 días |
+| Perfil, descripciones de ofertas y memoria | data/mem0-qdrant, data/mem0_history.db, data/mem0 y data/offer-state.sqlite (ignorados) | Copias del texto original del perfil y de las ofertas evaluadas; las descripciones se conservan 30 días |
 | Registro local de incidentes y ejecuciones | data/run-block y data/runs.jsonl (ignorados) | El fichero de bloqueo y el log de ejecuciones nombran la señal de riesgo y su fecha para que la persona revise; no contienen cookies ni secretos |
 
 Fuente: README.md, .gitignore, .env.example, chrome_session.py, run_block.py, run_log.py
@@ -26,7 +26,7 @@ Decisión: no hay copias de seguridad. Los ficheros reales (.env, .job-helper/, 
 | Persona usuaria | Local, dueña del equipo | Usar la herramienta para su búsqueda de empleo |
 | Scripts del proyecto | Perfil de Chrome y ficheros locales | Recoger y filtrar ofertas |
 | Langfuse y Qdrant de la memoria, locales | Solo 127.0.0.1 | Registrar trazas y guardar los vectores de la memoria |
-| API de OpenCode | Servicio externo; recibe el texto del perfil y, por oferta, su título y su descripción | Chat y embeddings de la memoria; es encargada del tratamiento (DP-10) |
+| API de OpenCode | Servicio externo; recibe el texto del perfil y, por oferta, su título y su descripción | Embeddings de la memoria; es encargada del tratamiento (DP-10) |
 | LinkedIn | Servicio externo de origen de ofertas | Fuente pública de ofertas |
 
 Fuente: entrevista (2026-12-01), README.md, .env.example
@@ -37,7 +37,7 @@ No hay otros usuarios ni perfiles de acceso: el sistema es de una sola persona, 
 
 | Id | Amenaza | Activo | Mitigación |
 | --- | --- | --- | --- |
-| T-01 | Inyección de instrucciones por el texto de las ofertas | Chat de la memoria y descripciones de ofertas | El texto de la oferta entra en el chat de Mem0 solo para guardar la memoria; la puntuación no usa el chat, el código no lee la respuesta del modelo y ninguna acción depende de ella |
+| T-01 | Inyección de instrucciones por el texto de las ofertas | Chat de la memoria y descripciones de ofertas | El texto de la oferta no entra en el chat al guardar (`infer=False`); la puntuación no usa el chat, el código no lee la respuesta del modelo y ninguna acción depende de ella |
 | T-02 | Fuga de datos a la API de OpenCode | Perfil, criterios y ofertas evaluadas | La API de OpenCode es encargada (DP-10, RGPD 28); solo recibe el texto del perfil, el título y la descripción de cada oferta, nunca `hiring_contact`; el ID, la empresa, la URL y el total son metadatos locales; telemetría de Mem0 desactivada; el contrato de encargo se verifica antes de usar datos reales (CL-02) |
 | T-03 | Envenenamiento de datos | Ofertas recogidas | Recolección de solo lectura (`LinkedInJobSearch` no escribe en la página, no hace clic ni inicia sesión) y filtros deterministas; la extracción de tarjetas es una función pura del dominio; sin entrenamiento propio |
 | T-04 | Robo de cookie o sesión | Perfil Chrome | Perfil dedicado ignorado por git; sin automatización de login; puerto solo en 127.0.0.1 |

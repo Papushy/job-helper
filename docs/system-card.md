@@ -5,7 +5,7 @@ Fecha: 2026-12-01 · Revisión: 2026-12-03 (issue #20).
 
 ## Descripción del sistema
 
-Herramienta local en Python que abre un Chrome controlado por CDP, recoge ofertas de LinkedIn, aplica filtros deterministas y puntúa cada oferta con seis subpuntuaciones, sin modelos. Genera una lista diaria de hasta cinco ofertas y guarda una memoria semántica con Mem0, que usa la API de OpenCode para el chat y los embeddings. El notebook está previsto, no implementado. Se ejecuta en el Mac de la persona; Langfuse y el Qdrant de la memoria corren en local.
+Herramienta local en Python que abre un Chrome controlado por CDP, recoge ofertas de LinkedIn, aplica filtros deterministas y puntúa cada oferta con seis subpuntuaciones, sin modelos. Genera una lista diaria de hasta cinco ofertas y guarda una memoria semántica con Mem0, que usa la API de OpenCode para los embeddings; el chat queda configurado, pero el guardado no lo llama. El notebook está previsto, no implementado. Se ejecuta en el Mac de la persona; Langfuse y el Qdrant de la memoria corren en local.
 
 Fuente: README.md, pyproject.toml, chrome_session.py, entrevista (2026-12-01)
 
@@ -25,7 +25,7 @@ No hay política de uso compartido: el uso es individual y compartir la herramie
 
 Modelos: el chat y los embeddings de la memoria usan la API de OpenCode. Por defecto, el chat es `opencode-go/hy4-flash` (`OPENCODE_CHAT_MODEL`) y los embeddings son `text-embedding-3-small`. La puntuación no usa modelos. El modelo local de Ollama que estaba previsto no se integró.
 
-Datos: ofertas públicas de LinkedIn; el perfil local de la persona (profile.md, ignorado); el título y la descripción de cada oferta evaluada, que se envían a la API de OpenCode; el ID, la empresa, la URL y el total, como metadatos locales. Ofertas y metadatos se guardan 30 días en Qdrant y en el historial de Mem0; el ID de LinkedIn y el estado de cada oferta (visto, rechazado o aplicado; esta entrega escribe solo `visto`), guardados en `data/offer-state.sqlite`. Langfuse v4.90.0 guarda trazas locales con retención de 30 días. No hay model-card ni data-card: no hay modelo propio ni dataset de entrenamiento.
+Datos: ofertas públicas de LinkedIn; el perfil local de la persona (profile.md, ignorado); el título y la descripción de cada oferta evaluada, que se envían a la API de OpenCode; el ID, la empresa, la URL y el total, como metadatos locales. El texto original del perfil y de cada oferta evaluada, con sus metadatos, se guarda 30 días en Qdrant y en el historial de Mem0, dentro de `data/`; el chat no lo recibe al guardar (`infer=False`); el ID de LinkedIn y el estado de cada oferta (visto, rechazado o aplicado; esta entrega escribe solo `visto`), guardados en `data/offer-state.sqlite`. Langfuse v4.90.0 guarda trazas locales con retención de 30 días. No hay model-card ni data-card: no hay modelo propio ni dataset de entrenamiento.
 
 Desde la issue #18 las ofertas incluyen datos personales de terceros del equipo de contratación; ver docs/dpia.md.
 
