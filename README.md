@@ -60,7 +60,7 @@ La puntuación es determinista: no usa modelos ni azar. Seis subpuntuaciones de 
 
 `company_trust` y `company_size` pesan en el total, pero no excluyen una oferta. Las exclusiones de `exclude_offer` siguen siendo el único filtro duro. Las señales y el tamaño se extraen del detalle de la oferta y puntúan dentro de los 100 puntos de la rúbrica. El ajuste `rules.company_trust_signals` de `criteria.example.yaml` no interviene hoy en la puntuación; la lista que cuenta es `preferences.company_trust_signals`.
 
-Cada ejecución marca como `visto` cada oferta que devuelve la recolección, pase o no el umbral. Las ofertas vistas no se vuelven a abrir. El estado vive en `data/offer-state.sqlite`.
+Cada ejecución marca como `visto` cada oferta que devuelve la recolección, pase o no el umbral. Las ofertas con cualquiera de los tres estados (`visto`, `rechazado` o `aplicado`) no se vuelven a abrir ni entran en el resumen diario. El puerto `OfferStateStore` tiene los atajos `mark_rejected` y `mark_applied`, pero hoy no hay CLI ni notebook que los llame. Cada escritura guarda el estado y la fecha de marcado en UTC (`AAAA-MM-DDTHH:MM:SSZ`); escribir sobre una oferta ya marcada cambia el estado y la fecha. El estado vive en `data/offer-state.sqlite`.
 
 La raíz de composición es el paquete `job_helper.bootstrap`. `build_daily_shortlist_service` recibe la página de Chrome ya abierta, las rutas y los ajustes de la API; no lee `.env` ni el entorno. Quien llama abre y cierra la sesión de Chrome:
 
@@ -94,7 +94,7 @@ finally:
 
 La shortlist guarda estos datos en `data/`, que git ignora:
 
-- `data/offer-state.sqlite`: el ID de LinkedIn y el estado de cada oferta vista. No guarda descripciones.
+- `data/offer-state.sqlite`: el ID de LinkedIn, el estado de cada oferta (visto, rechazado o aplicado) y la fecha de marcado en UTC. No guarda descripciones.
 - `data/mem0-qdrant/`: los vectores de la memoria semántica, con el texto original del perfil y de cada oferta evaluada, y sus metadatos locales (ID de LinkedIn, empresa, URL y total de encaje de cada oferta). Lo guarda el Qdrant de `.mem0/`, que escucha solo en `127.0.0.1:6334`. Mem0 no extrae hechos de esos textos.
 - `data/mem0_history.db`: el historial de Mem0, con las mismas operaciones y los mismos textos y metadatos.
 - `data/mem0/`: la configuración de Mem0 (`config.json`). `MEM0_DIR` la fija a esta carpeta, y no a `~/.mem0/`.

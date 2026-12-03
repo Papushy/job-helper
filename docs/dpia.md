@@ -1,7 +1,7 @@
 <!-- setup-compliance sha256=04fa6c289e93fb9561df5f3065664f49835f4614dfc63653eeda2d3b64726172 -->
 # Evaluación de impacto en la protección de datos (DPIA)
 
-Reglamento (UE) 2016/679, art. 35. Fecha: 2026-12-01 · Revisión: 2026-12-03 (issue #20).
+Reglamento (UE) 2016/679, art. 35. Fecha: 2026-12-01 · Revisión: 2026-12-03.
 
 ## Datos del proyecto
 
@@ -9,7 +9,7 @@ Reglamento (UE) 2016/679, art. 35. Fecha: 2026-12-01 · Revisión: 2026-12-03 (i
 - **Interesados:** la persona que configura y usa el proyecto y, desde la issue #18, las personas de terceros que aparecen en las ofertas leídas: reclutadores y equipos de contratación. Las ofertas públicas que los mencionan se tratan como datos personales de terceros (respuesta CL-01, 2026-12-02). No se tratan datos de menores de 14 años.
 - **Categorías especiales:** no.
 - **Encargados:** la API de OpenCode, para los embeddings de la memoria semántica (RGPD 28). Subencargados: OpenAI para los embeddings, y los que la API declare.
-- **Estado de la DPIA:** hecha (2026-12-02), revalidada (2026-12-02) por la issue #18 al entrar los reclutadores como terceros, y revalidada (2026-12-03) por la issue #20 al entrar la API de OpenCode y la memoria semántica.
+- **Estado de la DPIA:** hecha (2026-12-02), revalidada (2026-12-02) por la issue #18 al entrar los reclutadores como terceros, y revalidada (2026-12-03) por la issue #20 al entrar la API de OpenCode y la memoria semántica, y revalidada (2026-12-03) al añadir los estados rechazado y aplicado con su fecha de marcado.
 
 Fuente: docs/CONSTITUTION.md, sección «Datos personales»; issue #18 (CL-01, 2026-12-02); issue #20 (CL-02 y CL-03, respondidas)
 
@@ -22,7 +22,7 @@ Desde la issue #20 el tratamiento incluye la shortlist diaria y una memoria sem�
 - A la API de OpenCode, que actúa como encargada para los embeddings, van el texto del perfil, el título y la descripción de cada oferta evaluada. El chat no recibe ese texto al guardar (`infer=False`, RF-26). El contacto de contratación no se envía.
 - El ID de LinkedIn, la empresa, la URL y el total de encaje de cada oferta no se envían a la API: se guardan como metadatos locales en Mem0, en Qdrant (`data/mem0-qdrant`) y en el historial de Mem0 (`data/mem0_history.db`) (RF-11, RF-24). La configuración de Mem0 queda en `data/mem0` (RF-28). Qdrant escucha solo en `127.0.0.1`.
 - La telemetría de Mem0 está desactivada: `MEM0_TELEMETRY` vale `False` antes de crear el cliente, sin depender del entorno de la persona (RF-25).
-- `data/offer-state.sqlite` guarda solo el ID de LinkedIn y el estado `visto` de cada oferta evaluada.
+- `data/offer-state.sqlite` guarda solo el ID de LinkedIn, el estado de cada oferta (`visto`, `rechazado` o `aplicado`) y la fecha de marcado en UTC.
 
 Plazos de conservación:
 
@@ -32,10 +32,10 @@ Plazos de conservación:
 - Las URLs de las ofertas abiertas quedan solo como visitas saneadas registradas por el freno en `data/runs.jsonl`, que también recoge cada ejecución de la shortlist (RF-22).
 - Si una versión futura persiste `hiring_contact`, la conservación y el aviso del art. 14.5.b se reevalúan antes de ese cambio.
 - `profile.md` y `criteria.yaml` se conservan en la máquina de la persona hasta que los edita o borra a mano, sin borrado automático.
-- El log de ejecuciones (`data/runs.jsonl`), el fichero de bloqueo (`data/run-block`) y el estado (`data/offer-state.sqlite`) se conservan en `data/`, ignorado por git, hasta que la persona los borra a mano.
+- El log de ejecuciones (`data/runs.jsonl`), el fichero de bloqueo (`data/run-block`) y el estado con su fecha de marcado (`data/offer-state.sqlite`) se conservan en `data/`, ignorado por git, hasta que la persona los borra a mano. El plazo no cambia con los estados nuevos.
 - Las trazas de Langfuse se conservan 30 días.
 
-Fuente: entrevista (2026-12-01), README.md, .env.example, .gitignore, src/job_helper/domain/deduplication.py, src/job_helper/application/run_brake.py, src/job_helper/infrastructure/storage/run_block.py, src/job_helper/infrastructure/storage/run_log.py, .langfuse/docker-compose.yml; issue #18: src/job_helper/domain/offer_detail.py, src/job_helper/infrastructure/browser/linkedin_jobs.py (2026-12-02); issue #20: src/job_helper/application/build_daily_shortlist.py, src/job_helper/infrastructure/ai/semantic_memory.py, src/job_helper/infrastructure/ai/offer_state.py, src/job_helper/bootstrap/daily_shortlist.py, .mem0/docker-compose.yml (2026-12-03)
+Fuente: entrevista (2026-12-01), README.md, .env.example, .gitignore, src/job_helper/domain/deduplication.py, src/job_helper/application/run_brake.py, src/job_helper/infrastructure/storage/run_block.py, src/job_helper/infrastructure/storage/run_log.py, .langfuse/docker-compose.yml; issue #18: src/job_helper/domain/offer_detail.py, src/job_helper/infrastructure/browser/linkedin_jobs.py (2026-12-02); issue #20: src/job_helper/application/build_daily_shortlist.py, src/job_helper/infrastructure/ai/semantic_memory.py, src/job_helper/infrastructure/ai/offer_state.py, src/job_helper/application/offer_state_store.py, src/job_helper/bootstrap/daily_shortlist.py, .mem0/docker-compose.yml (2026-12-03)
 
 ## 2. Necesidad y proporcionalidad
 
@@ -63,6 +63,7 @@ Fuente: docs/CONSTITUTION.md, .gitignore, README.md, .env.example, entrevista (2
 | Enviar datos personales a un encargado (API de OpenCode) sin contrato de encargo verificado | media | media | DP-10, RGPD 28 |
 | Conservar descripciones de ofertas en Qdrant y en el historial de Mem0 más de 30 días | media | baja | DP-01, RGPD 5.1.e |
 | Enviar telemetría de Mem0 a un destinatario no declarado | baja | media | DP-10, RGPD 28.3 |
+| Revelar cuándo la persona actuó sobre una oferta: `marked_at` guarda la fecha de `rechazado` y `aplicado`, que sí son acciones de la persona; la de `visto` la escribe la shortlist al evaluar la oferta | media | baja | DP-01, RGPD 5 |
 
 Fuente: entrevista (2026-12-01), README.md, .gitignore, docs/CONSTITUTION.md; issue #18 (2026-12-02)
 
@@ -81,6 +82,7 @@ Los interesados son la persona que configura y usa el proyecto y, desde la issue
 | Envío a la API de OpenCode | Se envían solo el texto del perfil, el título y la descripción (RF-15, RF-16); el ID, la empresa, la URL y el total son metadatos locales; el encargo se verifica antes de usar datos reales (CL-02) | implementado en semantic_memory.py y build_daily_shortlist.py; verificación pendiente |
 | Historial y vectores fuera de control | Qdrant en `127.0.0.1:6334` con datos en `data/mem0-qdrant`; historial en `data/mem0_history.db`; configuración de Mem0 en `data/mem0` por `MEM0_DIR` (RF-28); `data/` ignorada por git (RF-11, RF-24, RNF-05) | implementado en semantic_memory.py y .mem0/docker-compose.yml |
 | Datos de terceros del equipo de contratación | Del detalle solo se extraen descripción, contacto, señales y tamaño (`extract_offer_detail`), sin imágenes ni otras secciones; `hiring_contact` vive solo en memoria, sin persistencia, y no entra en la memoria, el estado, los errores ni el log; fixtures de tests con datos ficticios; aviso publicado en README.md (RGPD 14.5.b) | implementado en offer_detail.py y linkedin_jobs.py; documentado en README.md y sección 2 |
+| Fecha de marcado que revela el comportamiento de la persona | El registro guarda solo el estado y la fecha en UTC, sin campos adicionales. La fecha de `visto` la escribe la shortlist al evaluar la oferta, y la de `rechazado` y `aplicado` la escribe el adaptador al llamar a los atajos. Todas siguen el plazo del estado, se borran a mano con `data/offer-state.sqlite`, ninguna lectura del código las usa ni las envía a la API, y `data/` está ignorada por git | implementado en offer_state.py; borrado manual |
 
 Fuente: chrome_session.py, run_brake.py, run_block.py, run_log.py, .gitignore, entrevista (2026-12-01), revisión de la PR #13 (2026-12-02); issue #18: offer_detail.py, linkedin_jobs.py, README.md (2026-12-02); issue #20: fit_score.py, semantic_memory.py, offer_state.py, .mem0/docker-compose.yml (2026-12-03)
 
