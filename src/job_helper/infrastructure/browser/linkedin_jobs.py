@@ -1,4 +1,9 @@
-"""Adaptador de solo lectura para recolectar tarjetas de ofertas de LinkedIn."""
+"""Adaptador de solo lectura para recolectar ofertas de LinkedIn: tarjetas y detalle.
+
+Recorre búsquedas, extrae tarjetas, descarta con los criterios antes de abrir,
+abre el detalle de las aptas con freno y pausas de lectura y refiltra la oferta
+enriquecida. No teclea, no hace clic, no inicia sesión ni escribe en la página.
+"""
 
 from __future__ import annotations
 
@@ -6,7 +11,9 @@ from collections.abc import Callable, Iterable
 from typing import Any, Final
 
 from job_helper.application.run_brake import RunBrake
+from job_helper.domain.criteria import Criteria
 from job_helper.domain.deduplication import deduplicate_offers
+from job_helper.domain.exclusion import exclude_offer
 from job_helper.domain.human_pacer import (
     between_steps_delay,
     reading_delay,
@@ -14,6 +21,7 @@ from job_helper.domain.human_pacer import (
 )
 from job_helper.domain.job_card import extract_job_cards
 from job_helper.domain.job_offer import JobOffer
+from job_helper.domain.offer_detail import extract_offer_detail
 from job_helper.domain.volume_budget import (
     HARD_MAX_OFFERS_OPENED,
     HARD_MAX_PROFILES_VISITED,
@@ -26,7 +34,7 @@ _SCROLL_SCRIPT: Final = "(pixels) => window.scrollBy(0, pixels)"
 
 
 class LinkedInJobSearch:
-    """Recolecta ofertas mínimas de una página Playwright sin actuar en LinkedIn."""
+    """Recolecta ofertas de LinkedIn de solo lectura sobre una página Playwright."""
 
     def __init__(
         self,
@@ -61,14 +69,45 @@ class LinkedInJobSearch:
         self._sleeper(reading_delay(text))
         return extract_job_cards(self._page.content())
 
+    def open_offer(self, card: JobOffer, *, brake: RunBrake) -> JobOffer:
+        """Abre el detalle de la tarjeta de solo lectura y enriquece la oferta.
+
+        Navega a `card.url`, espera la carga, comprueba el freno con la URL y el
+        título reales de la página, lee el HTML una sola vez, duerme
+        `reading_delay` y extrae el detalle con la regla pura. No toca el
+        presupuesto: quien cuenta las aperturas es el flujo de recolección.
+        """
+        self._page.goto(card.url, wait_until=self._wait_until)
+        self._page.wait_for_load_state(self._wait_until)
+        brake.observe(url=str(self._page.url), title=self._page.title())
+
+        text = self._page.content()
+        self._sleeper(reading_delay(text))
+        detail = extract_offer_detail(text)
+        return card.model_copy(
+            update={
+                "description": detail.description,
+                "hiring_contact": detail.hiring_contact,
+            }
+        )
+
     def collect_offers(
         self,
         urls: Iterable[str],
         *,
+        criteria: Criteria,
+        seen_ids: frozenset[str],
         brake: RunBrake,
         budget: VolumeBudget,
     ) -> tuple[tuple[JobOffer, ...], VolumeBudget]:
-        """Recolecta ofertas deduplicadas y devuelve el presupuesto actualizado."""
+        """Abre el detalle de las tarjetas aptas y devuelve ofertas y presupuesto.
+
+        Deduplica contra `seen_ids` sin mutarlo, descarta antes de abrir con
+        `exclude_offer`, cuenta `record_offer_opened` solo por apertura real y
+        refiltra la oferta enriquecida: la descartada por el segundo filtro
+        conserva consumida su apertura. `RiskDetectedError`, `RunBlockedError`
+        y los errores técnicos de la página se propagan sin silenciarse.
+        """
         effective_budget = _clamped_budget(budget)
         cards: list[JobOffer] = []
 
@@ -78,13 +117,17 @@ class LinkedInJobSearch:
             cards.extend(self.collect_cards(url, brake=brake))
             effective_budget = effective_budget.record_search()
 
-        offers = list(deduplicate_offers(cards, set()))
         emitted: list[JobOffer] = []
-        for offer in offers:
+        for candidate in deduplicate_offers(cards, seen_ids):
             if effective_budget.offer_limit_reached():
                 break
-            emitted.append(offer)
+            if exclude_offer(candidate, criteria).discarded:
+                continue
+            offer = self.open_offer(candidate, brake=brake)
             effective_budget = effective_budget.record_offer_opened()
+            if exclude_offer(offer, criteria).discarded:
+                continue
+            emitted.append(offer)
 
         return tuple(emitted), effective_budget
 

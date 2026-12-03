@@ -42,18 +42,18 @@ No hay otros usuarios ni perfiles de acceso: el sistema es de una sola persona, 
 | T-06 | Puerto local alcanzable desde la red | CDP y Langfuse | Enlace solo a 127.0.0.1 y puerto abierto mientras corre la sesión |
 | T-07 | Seguir navegando tras una señal de riesgo (CAPTCHA, actividad inusual o sesión cerrada) | Cookie de sesión y cuenta de LinkedIn | Freno fail-closed: detect_risk clasifica la página, la recolección llama RunBrake.observe en cada página antes de desplazar y extraer, RunBrake para la ejecución y escribe data/run-block, y las ejecuciones nuevas se rechazan hasta el borrado manual del fichero |
 
-Fuente: chrome_session.py, port_lease.py, session_policy.py, risk_signal.py, run_brake.py, run_block.py, run_log.py, search_url.py, job_card.py, linkedin_jobs.py, .env.example, .langfuse/docker-compose.yml, entrevista (2026-12-01)
+Fuente: chrome_session.py, port_lease.py, session_policy.py, risk_signal.py, run_brake.py, run_block.py, run_log.py, search_url.py, job_card.py, offer_detail.py, linkedin_jobs.py, .env.example, .langfuse/docker-compose.yml, entrevista (2026-12-01); issue #18 (2026-12-02)
 
 T-01 y T-02 no tienen mitigación completa porque todavía no hay IA implementada: se revisan en la issue que integre Ollama con LangChain en `src/job_helper/infrastructure/ai/` (docs/ARCHITECTURE.md).
 
-Los tests del freno y de la recolección usan HTML guardado como fixture y dobles de página, sin red ni LinkedIn real, y no inyectan señales reales. La recolección no persiste nuevos datos personales: lee las tarjetas y devuelve una tupla en memoria.
+Los tests del freno y de la recolección usan HTML guardado como fixture y dobles de página, sin red ni LinkedIn real, y no inyectan señales reales. La recolección no persiste el contenido de las ofertas: lee las tarjetas de búsqueda, abre el detalle de las aptas con `open_offer` y devuelve una tupla en memoria; la descripción y el equipo de contratación no se escriben en disco ni entran en el log. La única huella en disco de una apertura es la URL saneada que el freno registra como visita en `data/runs.jsonl`, igual que con las páginas de búsqueda.
 
 ## Riesgo residual
 
-Queda el riesgo de que la sesión de LinkedIn expire o de que cambie el DOM de las páginas de búsqueda: la extracción no depende de clases CSS de LinkedIn (reconoce el enlace `/jobs/view/<id>` y el texto visible), pero un cambio de DOM puede dejar la recolección sin tarjetas; una página sin resultados no es un error y la persona debe revisar las primeras ejecuciones. Si LinkedIn cambia sus URL o títulos, los marcadores de riesgo pueden quedar desfasados; el freno es fail-closed y la persona revisa el fichero de bloqueo y el log. Las amenazas de IA sin implementar quedan abiertas hasta la issue de Ollama.
+Queda el riesgo de que la sesión de LinkedIn expire o de que cambie el DOM de las páginas de búsqueda y de detalle: la extracción no depende de clases CSS de LinkedIn (reconoce el enlace `/jobs/view/<id>` y el texto visible; el detalle, los encabezados «Descripción» y «Conoce al equipo de contratación»), pero un cambio de DOM puede dejar la recolección sin tarjetas o el detalle sin textos; una página sin resultados no es un error y la persona debe revisar las primeras ejecuciones. Si LinkedIn cambia sus URL o títulos, los marcadores de riesgo pueden quedar desfasados; el freno es fail-closed y la persona revisa el fichero de bloqueo y el log. Las amenazas de IA sin implementar quedan abiertas hasta la issue de Ollama.
 
 Fuente: entrevista (2026-12-01), README.md
 
-La persona que configura y usa el proyecto, única usuaria e interesada, acepta el riesgo residual.
+La persona que configura y usa el proyecto acepta el riesgo residual. Es la usuaria y la interesada del tratamiento principal; los reclutadores mencionados en las ofertas son terceros interesados desde la issue #18, con un impacto mínimo según el criterio de `docs/dpia.md` (secciones 2 a 4).
 
 Documento orientativo: no certifica cumplimiento ni es asesoramiento jurídico.

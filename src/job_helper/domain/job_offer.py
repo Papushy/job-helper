@@ -19,6 +19,7 @@ class JobOffer(DomainModel):
     url: str
     location: str | None = None
     description: str | None = None
+    hiring_contact: str | None = None
     salary: AnnualSalary | None = None
     seniority: str | None = None
     contract_type: str | None = None

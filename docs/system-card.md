@@ -25,13 +25,15 @@ No hay política de uso compartido: el uso es individual y compartir la herramie
 
 No hay dependencias de IA en el manifiesto hoy. Los datos son ofertas públicas de LinkedIn y el perfil local de la persona (profile.md, ignorado). Langfuse v4.90.0 guarda trazas locales con retención de 30 días. No hay model-card ni data-card: no hay modelo propio ni dataset de entrenamiento.
 
-Fuente: pyproject.toml, .gitignore, .env.example, .langfuse/docker-compose.yml
+Desde la issue #18 las ofertas incluyen datos personales de terceros del equipo de contratación; ver docs/dpia.md.
+
+Fuente: pyproject.toml, .gitignore, .env.example, .langfuse/docker-compose.yml; issue #18 (2026-12-02)
 
 El modelo local de Ollama está previsto y no integrado; cuando llegue su issue, se revisa esta ficha junto con ai-act.md, dpia.md y security.md.
 
 ## Evaluación
 
-Suite de pytest (268 tests), ruff, import-linter y comprobación manual opcional del primer login. El registro local de trazas con Langfuse (30 días) sirve para revisar el comportamiento, no como prueba de conformidad.
+Suite de pytest (305 tests), ruff, import-linter y comprobación manual opcional del primer login. El registro local de trazas con Langfuse (30 días) sirve para revisar el comportamiento, no como prueba de conformidad.
 
 Fuente: README.md, tests/infrastructure/test_chrome_session.py, .env, .env.example
 
