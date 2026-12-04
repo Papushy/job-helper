@@ -9,7 +9,9 @@ con `importlib` para poder sustituir sus dependencias.
 
 from __future__ import annotations
 
+import asyncio
 import importlib
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -56,10 +58,19 @@ class FakeChromeSession:
 
     def __init__(self) -> None:
         self.calls: list[str] = []
+        self.thread_id: int | None = None
+        self.loop_running: bool | None = None
         FakeChromeSession.instances.append(self)
 
     def start(self) -> None:
         self.calls.append("start")
+        self.thread_id = threading.get_ident()
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            self.loop_running = False
+        else:
+            self.loop_running = True
         if FakeChromeSession.fail_on == "start":
             raise FakeChromeSession.error or RuntimeError("fallo")
 
@@ -319,3 +330,20 @@ def test_ajustes_con_error_conocido_salen_con_su_mensaje(
 
     assert caught.value.message == "Falta la variable OPENCODE_API_KEY."
     assert FakeChromeSession.instances == []
+
+
+def test_chrome_no_arranca_dentro_del_loop_de_asyncio(
+    tmp_path: Path,
+    service_calls: dict[str, Any],
+) -> None:
+    """En Jupyter hay un loop activo: Chrome debe trabajar en otro hilo sin él."""
+
+    async def from_notebook() -> Shortlist:
+        return list_daily_shortlist(environ=_environ(), **_paths(tmp_path))
+
+    asyncio.run(from_notebook())
+
+    session = FakeChromeSession.instances[0]
+    assert session.thread_id != threading.get_ident()
+    assert session.loop_running is False
+    assert session.calls == ["start", "connect", "new_page", "close"]

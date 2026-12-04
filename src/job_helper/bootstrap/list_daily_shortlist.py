@@ -10,6 +10,7 @@ texto genérico fijo, sin la causa ni valores internos.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from job_helper.application.browser_session import BrowserSessionError
@@ -59,15 +60,22 @@ def list_daily_shortlist(
     La configuración de OpenCode se valida antes de abrir Chrome. La sesión se
     cierra siempre que se abrió. Un error conocido sale con su mensaje; uno
     técnico sale con `_GENERIC_MESSAGE`, sin `__cause__` que muestre detalles.
+
+    El trabajo con Chrome corre en un hilo propio: la API síncrona de
+    Playwright rechaza arrancar si el hilo tiene un loop de asyncio activo,
+    como ocurre en el kernel de Jupyter. El hilo no hereda ese loop.
     """
     try:
         ai = AiSettings.from_env(environ)
-        return _run_with_chrome(
-            ai=ai,
-            profile_path=profile_path,
-            criteria_path=criteria_path,
-            data_dir=data_dir,
-        )
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(
+                _run_with_chrome,
+                ai=ai,
+                profile_path=profile_path,
+                criteria_path=criteria_path,
+                data_dir=data_dir,
+            )
+            return future.result()
     except _KNOWN_ERRORS as error:
         raise DailyShortlistError(str(error)) from error
     except Exception as error:
