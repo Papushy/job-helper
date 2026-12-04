@@ -26,6 +26,7 @@ from job_helper.shared.errors import DomainError, Kind
 
 list_module = importlib.import_module("job_helper.bootstrap.list_daily_shortlist")
 list_daily_shortlist = list_module.list_daily_shortlist
+first_login = list_module.first_login
 DailyShortlistError = list_module.DailyShortlistError
 
 FAKE_BASE_URL = "https://api.opencode.test/v1"
@@ -84,6 +85,11 @@ class FakeChromeSession:
         if FakeChromeSession.fail_on == "new_page":
             raise FakeChromeSession.error or RuntimeError("fallo")
         return PAGE
+
+    def first_login(self) -> None:
+        self.calls.append("first_login")
+        if FakeChromeSession.fail_on == "first_login":
+            raise FakeChromeSession.error or RuntimeError("fallo")
 
     def close(self) -> None:
         self.calls.append("close")
@@ -347,3 +353,34 @@ def test_chrome_no_arranca_dentro_del_loop_de_asyncio(
     assert session.thread_id != threading.get_ident()
     assert session.loop_running is False
     assert session.calls == ["start", "connect", "new_page", "close"]
+
+
+def test_first_login_abre_chrome_con_el_perfil_dedicado() -> None:
+    """El primer login abre Chrome y espera, sin caso de uso ni conexión CDP."""
+    first_login()
+
+    assert FakeChromeSession.instances[0].calls == ["first_login"]
+
+
+def test_first_login_muestra_el_mensaje_conocido() -> None:
+    """Un `BrowserSessionError` del primer login sale con su mensaje."""
+    message = "No se pudo arrancar el navegador."
+    FakeChromeSession.fail_on = "first_login"
+    FakeChromeSession.error = BrowserSessionError(message=message)
+
+    with pytest.raises(DailyShortlistError) as caught:
+        first_login()
+
+    assert caught.value.message == message
+
+
+def test_first_login_no_muestra_detalles_tecnicos() -> None:
+    """Un error técnico con un secreto sale con el texto genérico fijo."""
+    FakeChromeSession.fail_on = "first_login"
+    FakeChromeSession.error = RuntimeError(SECRET_IN_ERROR)
+
+    with pytest.raises(DailyShortlistError) as caught:
+        first_login()
+
+    assert caught.value.message == list_module._GENERIC_MESSAGE
+    assert SECRET_IN_ERROR not in caught.value.message

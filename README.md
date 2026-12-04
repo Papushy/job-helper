@@ -58,7 +58,7 @@ Los ficheros reales `profile.md` y `criteria.yaml` no se suben: `.gitignore` los
 
 `ChromeSession`, en `job_helper.infrastructure.browser.chrome_session`, arranca un Chrome con el perfil dedicado `.job-helper/chrome-profile`, elige un puerto libre en `127.0.0.1` y conecta por CDP. No toca el perfil real de Chrome de la persona. El perfil y `data/` quedan fuera de git.
 
-La sesión de LinkedIn se detecta por la cookie `li_at`. Si falta, el error pide usar el modo «primer login»: `first_login()` abre Chrome visible con el mismo perfil y termina cuando la persona lo cierra tras iniciar sesión a mano. El código no teclea credenciales ni automatiza acciones en LinkedIn: no envía mensajes, no conecta ni presenta candidaturas.
+La sesión de LinkedIn se detecta por la cookie `li_at`. Si falta, el error pide usar el modo «primer login»: `first_login()` abre Chrome visible con el mismo perfil y termina cuando la persona lo cierra tras iniciar sesión a mano. La forma normal de hacerlo es la última celda del notebook, que llama a `bootstrap.first_login()`. El código no teclea credenciales ni automatiza acciones en LinkedIn: no envía mensajes, no conecta ni presenta candidaturas.
 
 Al terminar, `close()` cierra la conexión, termina Chrome y borra el fichero del puerto. El puerto de depuración escucha solo en `127.0.0.1` y solo está abierto mientras corre la sesión.
 
@@ -78,7 +78,9 @@ El notebook `notebooks/daily_shortlist.ipynb` es la forma normal de listar las c
 uv run jupyter lab
 ```
 
-Abre `notebooks/daily_shortlist.ipynb` y ejecuta las celdas en orden. La primera comprueba que existen `profile.md` y `criteria.yaml` en la raíz; si falta alguno, lo nombra. La segunda llama a `list_daily_shortlist`, de `job_helper.bootstrap`, que valida la configuración de la API de OpenCode, abre Chrome con la sesión de LinkedIn y la cierra al terminar, también si falla. La tercera muestra las ofertas con sus seis subpuntuaciones, su total y sus señales de confianza, o un mensaje si ninguna supera el umbral. Los errores conocidos se muestran con su mensaje; los técnicos, con un texto genérico y sin trazas.
+Abre `notebooks/daily_shortlist.ipynb` y ejecuta las celdas en orden. La primera comprueba que existen `profile.md` y `criteria.yaml` en la raíz; si falta alguno, lo nombra. La segunda llama a `list_daily_shortlist`, de `job_helper.bootstrap`, que valida la configuración de la API de OpenCode, abre Chrome con la sesión de LinkedIn en un hilo propio —Jupyter tiene un loop de asyncio donde la API síncrona de Playwright no arranca— y la cierra al terminar, también si falla. La tercera muestra las ofertas con sus seis subpuntuaciones, su total y sus señales de confianza, o un mensaje si ninguna supera el umbral. Los errores conocidos se muestran con su mensaje; los técnicos, con un texto genérico y sin trazas.
+
+Si la celda de ejecución dice que no hay sesión de LinkedIn guardada, ejecuta la celda final, «Primer login de LinkedIn». Llama a `bootstrap.first_login()`, que abre Chrome con el perfil dedicado: inicia sesión en LinkedIn a mano y cierra Chrome. Después vuelve a ejecutar la celda de ejecución. Esa celda solo deja la cookie de sesión en el perfil: no borra la shortlist ni escribe datos.
 
 El notebook se guarda sin salidas, para que los títulos, las empresas y las URLs de las ofertas no entren en git. Ruff lo revisa y lo formatea; import-linter no lo analiza.
 

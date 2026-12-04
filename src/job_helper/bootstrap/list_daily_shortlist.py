@@ -1,10 +1,12 @@
-"""Composición completa de la shortlist diaria para el notebook.
+"""Composición de la shortlist diaria y del primer login para el notebook.
 
-Valida la configuración de OpenCode, abre Chrome con su sesión, ejecuta el
-caso de uso y cierra la sesión, también cuando algo falla. No lee `.env` ni el
-entorno: el mapping `environ` llega por parámetro. Los errores conocidos llegan
-como `DailyShortlistError` con su mensaje; cualquier otro se sustituye por un
-texto genérico fijo, sin la causa ni valores internos.
+`list_daily_shortlist` valida la configuración de OpenCode, abre Chrome con su
+sesión, ejecuta el caso de uso y cierra la sesión, también cuando algo falla.
+`first_login` abre Chrome con el perfil dedicado para iniciar sesión a mano.
+Ninguno lee `.env` ni el entorno: los ajustes de OpenCode llegan por parámetro.
+Los errores conocidos llegan como `DailyShortlistError` con su mensaje;
+cualquier otro se sustituye por un texto genérico fijo, sin la causa ni valores
+internos.
 """
 
 from __future__ import annotations
@@ -105,3 +107,17 @@ def _run_with_chrome(
         return daily(BuildDailyShortlistCommand())
     finally:
         session.close()
+
+
+def first_login() -> None:
+    """Abre Chrome con el perfil dedicado para iniciar sesión en LinkedIn a mano.
+
+    Espera a que la persona cierre Chrome. No usa la API síncrona de
+    Playwright, así que puede llamarse desde el kernel de Jupyter.
+    """
+    try:
+        ChromeSession().first_login()
+    except _KNOWN_ERRORS as error:
+        raise DailyShortlistError(str(error)) from error
+    except Exception as error:
+        raise DailyShortlistError(_GENERIC_MESSAGE) from error

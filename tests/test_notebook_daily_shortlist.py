@@ -85,6 +85,8 @@ class FakeBootstrap:
         self.calls: list[dict[str, Any]] = []
         self.result: Shortlist = Shortlist(offers=())
         self.error: BaseException | None = None
+        self.first_login_calls: list[object] = []
+        self.first_login_error: BaseException | None = None
 
     def list_daily_shortlist(self, **kwargs: Any) -> Shortlist:
         self.calls.append(kwargs)
@@ -92,9 +94,15 @@ class FakeBootstrap:
             raise self.error
         return self.result
 
+    def first_login(self) -> None:
+        self.first_login_calls.append(object())
+        if self.first_login_error is not None:
+            raise self.first_login_error
+
     def as_module(self) -> types.ModuleType:
         module = types.ModuleType("job_helper.bootstrap")
         module.list_daily_shortlist = self.list_daily_shortlist  # type: ignore[attr-defined]
+        module.first_login = self.first_login  # type: ignore[attr-defined]
         module.DailyShortlistError = real_bootstrap.DailyShortlistError  # type: ignore[attr-defined]
         return module
 
@@ -121,10 +129,12 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def _run_cells(
     *indexes: int,
     capsys: pytest.CaptureFixture[str],
+    namespace: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], str]:
     """Ejecuta las celdas de código indicadas, en orden, en un solo espacio."""
     cells = _code_cells()
-    namespace: dict[str, Any] = {"__name__": "__notebook_daily_shortlist__"}
+    if namespace is None:
+        namespace = {"__name__": "__notebook_daily_shortlist__"}
     capsys.readouterr()
     for index in indexes:
         exec(compile(_source(cells[index]), f"celda-{index}", "exec"), namespace)
@@ -316,7 +326,7 @@ def test_notebook_no_importa_capas_internas() -> None:
 
 
 def test_notebook_tiene_las_celdas_previstas() -> None:
-    """El orden del plan: markdown, validación, ejecución y presentación."""
+    """Orden: markdown, validación, ejecución, presentación y primer login."""
     cells = _load_notebook()["cells"]
 
     assert [cell["cell_type"] for cell in cells] == [
@@ -324,6 +334,43 @@ def test_notebook_tiene_las_celdas_previstas() -> None:
         "code",
         "code",
         "code",
+        "markdown",
+        "code",
     ]
     assert "list_daily_shortlist(" in _source(cells[2])
     assert _source(cells[2]).count("list_daily_shortlist(") == 1
+    assert _source(cells[5]).count("bootstrap.first_login()") == 1
+
+
+def test_celda_de_primer_login_se_ejecuta_a_parte(
+    project: Path,
+    fake_bootstrap: FakeBootstrap,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """El primer login lo inicia la persona al ejecutar su celda, con un clic."""
+    namespace, _ = _run_cells(0, 1, 2, capsys=capsys)
+    assert fake_bootstrap.first_login_calls == []
+
+    _, out = _run_cells(3, capsys=capsys, namespace=namespace)
+
+    assert len(fake_bootstrap.first_login_calls) == 1
+    assert out == ""
+
+
+def test_celda_de_primer_login_muestra_mensajes_sin_traza(
+    project: Path,
+    fake_bootstrap: FakeBootstrap,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Errores conocidos y técnicos del primer login se muestran sin traza."""
+    namespace, _ = _run_cells(0, capsys=capsys)
+    message = "No se pudo arrancar el navegador."
+    fake_bootstrap.first_login_error = real_bootstrap.DailyShortlistError(message)
+    _, out = _run_cells(3, capsys=capsys, namespace=namespace)
+    assert out.strip() == message
+
+    fake_bootstrap.first_login_error = RuntimeError(f"fallo con {SECRET}")
+    _, out = _run_cells(3, capsys=capsys, namespace=namespace)
+    assert SECRET not in out
+    assert "Traceback" not in out
+    assert "No se pudo abrir el navegador para iniciar sesión." in out
