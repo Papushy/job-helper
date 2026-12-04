@@ -1,7 +1,7 @@
 <!-- setup-compliance sha256=40c08708972023bcb2c79501a64f5a1a29f408a3df8ba1b913aa949229c93431 -->
 # Threat model
 
-Fecha: 2026-12-01 · Revisión: 2026-12-03 (issue #20).
+Fecha: 2026-12-01 · Revisión: 2026-12-03.
 
 ## Activos
 
@@ -12,7 +12,7 @@ Fecha: 2026-12-01 · Revisión: 2026-12-03 (issue #20).
 | Perfil y criterios reales | profile.md y criteria.yaml (ignorados) | Contienen los datos de búsqueda de la persona |
 | Clave de la API de OpenCode | .env (ignorado) | Permite usar la API de OpenCode, con coste por uso |
 | Servicios locales | Langfuse y Qdrant de la memoria en 127.0.0.1 | Procesan trazas y los vectores de la memoria |
-| Perfil, descripciones de ofertas y memoria | data/mem0-qdrant, data/mem0_history.db, data/mem0 y data/offer-state.sqlite (ignorados) | Copias del texto original del perfil y de las ofertas evaluadas; las descripciones se conservan 30 días |
+| Perfil, descripciones de ofertas y memoria | data/mem0-qdrant, data/mem0_history.db, data/mem0 y data/offer-state.sqlite (ignorados) | Copias del texto original del perfil y de las ofertas evaluadas, que se conservan 30 días; `offer-state.sqlite` guarda solo el ID, el estado y la fecha de marcado, sin descripciones |
 | Registro local de incidentes y ejecuciones | data/run-block y data/runs.jsonl (ignorados) | El fichero de bloqueo y el log de ejecuciones nombran la señal de riesgo y su fecha para que la persona revise; no contienen cookies ni secretos |
 
 Fuente: README.md, .gitignore, .env.example, chrome_session.py, run_block.py, run_log.py
@@ -47,7 +47,7 @@ No hay otros usuarios ni perfiles de acceso: el sistema es de una sola persona, 
 | T-08 | Copias de descripciones de ofertas más allá de 30 días | Qdrant y historial de Mem0 | Plazo de 30 días documentado; borrado manual con los pasos del README (RF-17, RF-18, RF-24); sin borrado automático en esta versión |
 | T-09 | Envío de textos a un destinatario no declarado por la telemetría de Mem0 | Perfil y ofertas evaluadas | `MEM0_TELEMETRY` vale `False` antes de crear el cliente, sin depender del entorno de la persona (RF-25) |
 
-Fuente: chrome_session.py, port_lease.py, session_policy.py, risk_signal.py, run_brake.py, run_block.py, run_log.py, search_url.py, job_card.py, offer_detail.py, linkedin_jobs.py, .env.example, .langfuse/docker-compose.yml, entrevista (2026-12-01); issue #18 (2026-12-02); issue #20: semantic_memory.py, offer_state.py, build_daily_shortlist.py, .mem0/docker-compose.yml (2026-12-03)
+Fuente: chrome_session.py, port_lease.py, session_policy.py, risk_signal.py, run_brake.py, run_block.py, run_log.py, search_url.py, job_card.py, offer_detail.py, linkedin_jobs.py, .env.example, .langfuse/docker-compose.yml, entrevista (2026-12-01); issue #18 (2026-12-02); issue #20: semantic_memory.py, offer_state.py, build_daily_shortlist.py, .mem0/docker-compose.yml (2026-12-03); offer_state_store.py (2026-12-03)
 
 T-02 sigue abierta hasta verificar el contrato de encargo con la API de OpenCode (CL-02, pendiente antes de usar datos reales). T-01 se revisa al cambiar el uso del chat: si la puntuación pasa a usar el modelo, o el código empieza a leer su respuesta, el riesgo cambia y hay que reevaluarlo.
 

@@ -1,7 +1,7 @@
 <!-- setup-compliance sha256=997e459b94769b8cb3d83dc9d6bfa08fbcf460d7c8185eb6c937ec5f4e71c1b5 -->
 # System card
 
-Fecha: 2026-12-01 · Revisión: 2026-12-03 (issue #20).
+Fecha: 2026-12-01 · Revisión: 2026-12-03.
 
 ## Descripción del sistema
 
@@ -25,11 +25,11 @@ No hay política de uso compartido: el uso es individual y compartir la herramie
 
 Modelos: el chat y los embeddings de la memoria usan la API de OpenCode. Por defecto, el chat es `opencode-go/hy4-flash` (`OPENCODE_CHAT_MODEL`) y los embeddings son `text-embedding-3-small`. La puntuación no usa modelos. El modelo local de Ollama que estaba previsto no se integró.
 
-Datos: ofertas públicas de LinkedIn; el perfil local de la persona (profile.md, ignorado); el título y la descripción de cada oferta evaluada, que se envían a la API de OpenCode; el ID, la empresa, la URL y el total, como metadatos locales. El texto original del perfil y de cada oferta evaluada, con sus metadatos, se guarda 30 días en Qdrant y en el historial de Mem0, dentro de `data/`; el chat no lo recibe al guardar (`infer=False`); el ID de LinkedIn y el estado de cada oferta (visto, rechazado o aplicado; esta entrega escribe solo `visto`), guardados en `data/offer-state.sqlite`. Langfuse v4.90.0 guarda trazas locales con retención de 30 días. No hay model-card ni data-card: no hay modelo propio ni dataset de entrenamiento.
+Datos: ofertas públicas de LinkedIn; el perfil local de la persona (profile.md, ignorado); el título y la descripción de cada oferta evaluada, que se envían a la API de OpenCode; el ID, la empresa, la URL y el total, como metadatos locales. El texto original del perfil y de cada oferta evaluada, con sus metadatos, se guarda 30 días en Qdrant y en el historial de Mem0, dentro de `data/`; el chat no lo recibe al guardar (`infer=False`); el ID de LinkedIn, el estado de cada oferta (visto, rechazado o aplicado) y la fecha de marcado en UTC, guardados en `data/offer-state.sqlite`; la shortlist escribe solo `visto`. `rechazado` y `aplicado` los escribe el adaptador `SqliteOfferStateStore` al llamar a `mark_rejected` o `mark_applied`; hoy no hay CLI ni notebook que invoque esos atajos. Langfuse v4.90.0 guarda trazas locales con retención de 30 días. No hay model-card ni data-card: no hay modelo propio ni dataset de entrenamiento.
 
 Desde la issue #18 las ofertas incluyen datos personales de terceros del equipo de contratación; ver docs/dpia.md.
 
-Fuente: pyproject.toml, .gitignore, .env.example, .langfuse/docker-compose.yml, src/job_helper/infrastructure/ai/semantic_memory.py, src/job_helper/domain/fit_score.py; issue #18 (2026-12-02); issue #20 (2026-12-03)
+Fuente: pyproject.toml, .gitignore, .env.example, .langfuse/docker-compose.yml, src/job_helper/infrastructure/ai/semantic_memory.py, src/job_helper/infrastructure/ai/offer_state.py, src/job_helper/application/offer_state_store.py, src/job_helper/domain/fit_score.py; issue #18 (2026-12-02); issue #20 (2026-12-03)
 
 Cambiar `OPENCODE_CHAT_MODEL` o el encargado de la API obliga a revisar esta ficha junto con ai-act.md, dpia.md y security.md.
 

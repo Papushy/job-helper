@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Callable
+from datetime import datetime, timezone
 from pathlib import Path
 
 from langgraph.store.sqlite import SqliteStore
@@ -13,15 +15,25 @@ _NAMESPACE = ("offer_state",)
 _PAGE_SIZE = 100
 
 
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 class SqliteOfferStateStore:
     """Satisface el puerto `OfferStateStore` de forma estructural.
 
-    El estado vive en `data/offer-state.sqlite`. `load_known_ids` recorre todas
-    las páginas del store. Esta entrega solo escribe `visto`; los demás estados
-    se rechazan hasta una issue posterior.
+    El estado vive en `data/offer-state.sqlite`. Cada escritura guarda el
+    estado y la fecha de marcado en ISO 8601 UTC, generada por el adaptador
+    con el reloj inyectado (la hora actual por defecto). `load_known_ids`
+    recorre todas las páginas del store.
     """
 
-    def __init__(self, path: str | Path = "data/offer-state.sqlite") -> None:
+    def __init__(
+        self,
+        path: str | Path = "data/offer-state.sqlite",
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
+        self._clock = clock if clock is not None else _utc_now
         file_path = Path(path)
         file_path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(
@@ -44,12 +56,31 @@ class SqliteOfferStateStore:
             offset += _PAGE_SIZE
 
     def mark_state(self, linkedin_id: str, state: OfferState) -> None:
-        """Guarda el estado de una oferta. Esta entrega solo acepta `visto`."""
-        if state is not OfferState.VISTO:
-            raise ValueError(
-                f"Esta entrega solo escribe el estado '{OfferState.VISTO.value}'."
-            )
-        self._store.put(_NAMESPACE, linkedin_id, {"state": state.value})
+        """Guarda el estado y la fecha de marcado. Gana la última escritura.
+
+        Un valor que no es de `OfferState` lanza `ValueError` sin escribir. El
+        mensaje no nombra la oferta.
+        """
+        try:
+            state = OfferState(state)
+        except ValueError:
+            raise ValueError("El estado no es de OfferState.") from None
+        marked_at = (
+            self._clock().astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        )
+        self._store.put(
+            _NAMESPACE,
+            linkedin_id,
+            {"state": state.value, "marked_at": marked_at},
+        )
+
+    def mark_rejected(self, linkedin_id: str) -> None:
+        """Marca la oferta como `rechazado`; atajo de `mark_state`."""
+        self.mark_state(linkedin_id, OfferState.RECHAZADO)
+
+    def mark_applied(self, linkedin_id: str) -> None:
+        """Marca la oferta como `aplicado`; atajo de `mark_state`."""
+        self.mark_state(linkedin_id, OfferState.APLICADO)
 
     def close(self) -> None:
         """Cierra la conexión con el fichero de estado. Es idempotente."""
