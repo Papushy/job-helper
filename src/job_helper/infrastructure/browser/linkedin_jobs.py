@@ -217,8 +217,11 @@ class LinkedInJobSearch:
         if label is None:
             fail("search.posted_within", "invalid_posted_within")
         self._page.locator(_ALL_FILTERS_BUTTON).first.click(timeout=self._timeout_ms)
+        # LinkedIn oculta el input del radio (caja 0x0, opacity 0) y deja su
+        # label como elemento clicable. Si el input sigue visible, se usa él.
         radio = self._page.locator(
-            f'input[type=radio][aria-label="{label}"]:visible'
+            f'input[type=radio][aria-label="{label}"]:visible, '
+            f'input[type=radio][aria-label="{label}"] + label'
         ).first
         radio.click(timeout=self._timeout_ms)
         self._page.locator("aside").get_by_role(
