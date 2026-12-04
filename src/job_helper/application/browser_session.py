@@ -35,15 +35,12 @@ class BrowserSession(Protocol):
 
     El contrato vale para cualquier navegador, con o sin protocolo
     de depuración propio: los nombres no mencionan la tecnología de
-    conexión. ``start()`` arranca el navegador como proceso normal
-    con su perfil; ``connect()`` conecta con el navegador ya
-    arrancado y comprueba la sesión; ``first_login()`` abre el
+    conexión. ``connect()`` conecta con el navegador ya
+    abierto a mano y comprueba la sesión; ``first_login()`` abre el
     navegador a mano para iniciar sesión y no automatiza ningún
     paso; ``close()`` libera la sesión y es utilizable en la ruta de
     error.
     """
-
-    def start(self) -> None: ...
 
     def connect(self) -> None: ...
 

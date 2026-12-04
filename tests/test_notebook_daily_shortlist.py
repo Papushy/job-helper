@@ -314,15 +314,24 @@ def test_notebook_solo_importa_bootstrap_y_no_tiene_salidas() -> None:
 
 
 def test_notebook_no_importa_capas_internas() -> None:
-    """RF-02: el notebook no importa dominio, aplicación ni infraestructura."""
-    text = NOTEBOOK.read_text(encoding="utf-8")
+    """RF-02: ninguna celda de código importa dominio, aplicación ni infraestructura.
+
+    Solo se miran las celdas de código: una celda de texto puede nombrar un
+    módulo, por ejemplo el script de `open_chrome` que hay que ejecutar a mano.
+    """
+    notebook = _load_notebook()
+    code = "\n".join(
+        "".join(cell["source"])
+        for cell in notebook["cells"]
+        if cell["cell_type"] == "code"
+    )
 
     for forbidden in (
         "job_helper.domain",
         "job_helper.application",
         "job_helper.infrastructure",
     ):
-        assert forbidden not in text
+        assert forbidden not in code
 
 
 def test_notebook_tiene_las_celdas_previstas() -> None:

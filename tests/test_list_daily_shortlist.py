@@ -63,8 +63,8 @@ class FakeChromeSession:
         self.loop_running: bool | None = None
         FakeChromeSession.instances.append(self)
 
-    def start(self) -> None:
-        self.calls.append("start")
+    def connect(self) -> None:
+        self.calls.append("connect")
         self.thread_id = threading.get_ident()
         try:
             asyncio.get_running_loop()
@@ -72,11 +72,6 @@ class FakeChromeSession:
             self.loop_running = False
         else:
             self.loop_running = True
-        if FakeChromeSession.fail_on == "start":
-            raise FakeChromeSession.error or RuntimeError("fallo")
-
-    def connect(self) -> None:
-        self.calls.append("connect")
         if FakeChromeSession.fail_on == "connect":
             raise FakeChromeSession.error or RuntimeError("fallo")
 
@@ -185,7 +180,7 @@ def test_cierra_sesion_en_error_y_usa_environ_recibido(
         list_daily_shortlist(environ=_environ(), **_paths(tmp_path))
 
     session = FakeChromeSession.instances[0]
-    assert session.calls == ["start", "connect", "close"]
+    assert session.calls == ["connect", "close"]
     assert caught.value.message == "Chrome no respondió."
     assert service_calls["kwargs"] is None
     assert str(caught.value) == "Chrome no respondió."
@@ -207,20 +202,6 @@ def test_fallo_de_chrome_cierra_lo_abierto(
 
     assert FakeChromeSession.instances[0].calls[-1] == "close"
     assert caught.value.message == str(FakeChromeSession.error)
-
-
-def test_fallo_al_arrancar_chrome_tambien_cierra_la_sesion(
-    tmp_path: Path,
-    service_calls: dict[str, Any],
-) -> None:
-    """CB-03: aunque el arranque falle, `close` se llama."""
-    FakeChromeSession.fail_on = "start"
-    FakeChromeSession.error = BrowserSessionError(message="Chrome no arrancó.")
-
-    with pytest.raises(DailyShortlistError):
-        list_daily_shortlist(environ=_environ(), **_paths(tmp_path))
-
-    assert FakeChromeSession.instances[0].calls == ["start", "close"]
 
 
 def test_run_blocked_muestra_su_mensaje(
@@ -267,7 +248,7 @@ def test_risk_detected_deja_chrome_abierto(
         list_daily_shortlist(environ=_environ(), **_paths(tmp_path))
 
     session = FakeChromeSession.instances[0]
-    assert session.calls == ["start", "connect", "new_page", "keep_open"]
+    assert session.calls == ["connect", "new_page", "keep_open"]
     assert "close" not in session.calls
 
 
@@ -298,7 +279,7 @@ def test_otros_errores_cierran_chrome(
         list_daily_shortlist(environ=_environ(), **_paths(tmp_path))
 
     session = FakeChromeSession.instances[0]
-    assert session.calls == ["start", "connect", "new_page", "close"]
+    assert session.calls == ["connect", "new_page", "close"]
     assert "keep_open" not in session.calls
 
 
@@ -314,7 +295,7 @@ def test_fallo_de_chrome_al_conectar_cierra_sin_keep_open(
         list_daily_shortlist(environ=_environ(), **_paths(tmp_path))
 
     session = FakeChromeSession.instances[0]
-    assert session.calls == ["start", "connect", "close"]
+    assert session.calls == ["connect", "close"]
 
 
 def test_aviso_de_riesgo_incluye_instrucciones_de_recuperacion(
@@ -415,7 +396,6 @@ def test_devuelve_shortlist_y_cierra_sesion(
 
     assert result is shortlist
     assert FakeChromeSession.instances[0].calls == [
-        "start",
         "connect",
         "new_page",
         "close",
@@ -462,7 +442,7 @@ def test_chrome_no_arranca_dentro_del_loop_de_asyncio(
     session = FakeChromeSession.instances[0]
     assert session.thread_id != threading.get_ident()
     assert session.loop_running is False
-    assert session.calls == ["start", "connect", "new_page", "close"]
+    assert session.calls == ["connect", "new_page", "close"]
 
 
 def test_first_login_abre_chrome_con_el_perfil_dedicado() -> None:

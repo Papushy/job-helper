@@ -26,6 +26,28 @@ REASONS: dict[str, ReasonSpec] = {
         kind=Kind.VALIDATION,
         message="Los pesos de la rúbrica no suman 100.",
     ),
+    "no_roles": ReasonSpec(
+        kind=Kind.VALIDATION,
+        message="La búsqueda no tiene roles.",
+    ),
+    "unknown_location": ReasonSpec(
+        kind=Kind.VALIDATION,
+        message="La ubicación no tiene un identificador verificado.",
+    ),
+    "several_locations": ReasonSpec(
+        kind=Kind.VALIDATION,
+        message=(
+            "Una búsqueda admite una sola ubicación; sepárala en búsquedas distintas."
+        ),
+    ),
+    "geo_mismatch": ReasonSpec(
+        kind=Kind.VALIDATION,
+        message="La ubicación elegida no coincide con su identificador verificado.",
+    ),
+    "invalid_posted_within": ReasonSpec(
+        kind=Kind.VALIDATION,
+        message="La antigüedad de la publicación no es un valor válido.",
+    ),
 }
 
 

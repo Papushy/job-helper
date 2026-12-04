@@ -12,7 +12,7 @@ job-helper es un paquete Python (`src/job_helper/`) gestionado con uv. Tiene un 
 | Aplicación | `src/job_helper/application/` | Casos de uso, un caso por archivo, y puertos, un puerto por archivo. |
 | Dominio | `src/job_helper/domain/` | Modelos y reglas puras. No hacen entrada ni salida. |
 | Infraestructura | `src/job_helper/infrastructure/` | Adaptadores de cada tecnología, en tres subpaquetes: `browser/` (Playwright), `ai/` (LangChain, LangGraph, Mem0 y la API de OpenCode) y `storage/` (PyYAML y ficheros en `data/`). |
-| Shared | `src/job_helper/shared/` | Catálogo y fábrica de errores de dominio en `errors.py`. No importa las otras capas. |
+| Shared | `src/job_helper/shared/` | Catálogo y fábrica de errores de dominio en `errors.py`. La raíz del proyecto, `PROJECT_ROOT`, en `project_paths.py`. No importa las otras capas. |
 | Composición | `src/job_helper/bootstrap/` | Único sitio donde se crean las dependencias concretas. Recibe la configuración por parámetro y no lee `.env` ni el entorno. |
 | Pruebas | `tests/` | Espejan las capas: `tests/domain/`, `tests/application/`, `tests/infrastructure/` y `tests/shared/`, más las pruebas de paquete, bootstrap y fronteras en la raíz de `tests/`. No usan red ni servicios reales. |
 
@@ -75,6 +75,7 @@ def build_daily_shortlist(*, profile: ProfileSource, offers: OfferSource, ...):
 - El dominio usa pydantic para sus modelos, sin entrada ni salida y sin Playwright, LangChain, LangGraph ni Jupyter.
 - El catálogo de errores vive en `shared`, y `shared` no importa otras capas.
 - `job_helper.bootstrap` ofrece dos entradas: `list_daily_shortlist`, para el notebook, y `build_daily_shortlist_service`, para scripts.
-- `list_daily_shortlist` abre Chrome con `infrastructure/browser/chrome_session` y lo cierra al terminar. Ante `RiskDetectedError`, `_run_with_chrome` llama a `keep_open()` en lugar de `close()`: Chrome queda abierto en la página de riesgo hasta que la persona lo cierra. Ninguno de los dos módulos importa Playwright directamente; `chrome_session` lo carga al importarse.
+- `list_daily_shortlist` conecta con el Chrome que la persona abrió con el script `infrastructure/browser/open_chrome`, por `infrastructure/browser/chrome_session`, que lee el puerto de `data/chrome-port`. No abre Chrome. Al terminar, `close()` corta la conexión y no termina Chrome. Ante `RiskDetectedError`, `_run_with_chrome` llama a `keep_open()` en lugar de `close()`: Chrome queda abierto en la página de riesgo hasta que la persona lo cierra. `open_chrome` no importa Playwright. `list_daily_shortlist` no lo importa directamente: `chrome_session` lo carga al importarse.
+- Las rutas por defecto del navegador, el perfil `.job-helper/chrome-profile` y el fichero `data/chrome-port`, cuelgan de `PROJECT_ROOT` (`shared/project_paths.py`), calculada desde la ubicación del fichero, y no del directorio de trabajo. `open_chrome` y `chrome_session` usan las mismas rutas.
 - `build_daily_shortlist_service` recibe la página ya abierta. `list_daily_shortlist` la obtiene de `chrome_session`.
 - Ambas entradas importan `infrastructure/ai`, `infrastructure/storage` y `infrastructure/browser/linkedin_jobs`.

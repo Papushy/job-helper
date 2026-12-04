@@ -1,4 +1,10 @@
-"""Pruebas de build_search_url / build_search_urls (escenarios 1-6, TASK-02)."""
+"""Pruebas de los pasos de búsqueda (escenarios 1 y 2, CB-01 a CB-05, TASK-03).
+
+`build_search_steps` no construye URLs con parámetros: cada `Search` da un paso
+con la consulta escrita, la ubicación elegida en el filtro y el código de fecha.
+Las pruebas comprueban que ninguna URL que el código construye lleva
+`keywords`, `geoId`, `f_TPR` ni `f_WT`.
+"""
 
 from __future__ import annotations
 
@@ -7,33 +13,31 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from job_helper.domain.criteria import Criteria, Search
+from job_helper.domain import search_url
+from job_helper.domain.criteria import (
+    CompanySize,
+    Criteria,
+    Exclusions,
+    Limits,
+    Preferences,
+    Rubric,
+    Rules,
+    SalaryPreference,
+    Search,
+)
 from job_helper.domain.modality import Modality
 from job_helper.domain.search_url import (
-    F_TPR_PREFIX,
-    F_WT_CODES,
+    DATE_LABELS,
+    GEO_IDS,
     LINKEDIN_JOBS_SEARCH_URL,
-    build_search_url,
-    build_search_urls,
+    MODALITY_TEXT,
+    SearchSteps,
+    build_search_steps,
 )
+from job_helper.domain.seniority import Seniority
+from job_helper.shared.errors import DomainError, Kind
 
-_ALLOWED_QUERY_KEYS = {"keywords", "location", "f_TPR", "f_WT"}
-_FORBIDDEN_QUERY_KEYS = {
-    "geoId",
-    "f_JT",
-    "f_E",
-    "sortBy",
-    "f_AL",
-    "start",
-    "lang",
-    "language",
-    "accepted_languages",
-}
-
-
-def _query(url: str) -> dict[str, list[str]]:
-    """Parámetros de query de la URL, decodificados."""
-    return parse_qs(urlsplit(url).query, keep_blank_values=True)
+_FORBIDDEN_QUERY_KEYS = {"keywords", "geoId", "f_TPR", "f_WT"}
 
 
 def _search(**kwargs: object) -> Search:
@@ -48,166 +52,233 @@ def _search(**kwargs: object) -> Search:
     return Search(**defaults)  # type: ignore[arg-type]
 
 
-def _f_wt(modalities: tuple[Modality, ...]) -> list[str] | None:
-    return _query(build_search_url(_search(modalities=modalities))).get("f_WT")
+def _criteria_with(criteria: Callable[..., Criteria], *searches: Search) -> Criteria:
+    return criteria(searches=searches)
 
 
-# Constantes del contrato
+def _steps_for(search: Search) -> tuple[SearchSteps, ...]:
+    """Pasos de un criterio mínimo con una sola `Search`."""
+    return build_search_steps(_criteria_for_steps(search))
 
 
-def test_constants() -> None:
+def _criteria_for_steps(search: Search) -> Criteria:
+    """Criterio mínimo para `build_search_steps`: solo importan `searches`."""
+    return Criteria(
+        searches=(search,),
+        limits=Limits(
+            max_searches=3,
+            max_offers_opened=30,
+            max_profiles_visited=3,
+            fit_threshold=70,
+        ),
+        preferences=Preferences(
+            locations=("Madrid",),
+            salary=SalaryPreference(minimum=36000, desired=50000),
+            modality=Modality.REMOTE,
+            desired_seniority=Seniority.MID,
+            company_size=(CompanySize(minimum=11, maximum=50),),
+            company_trust_signals=(),
+        ),
+        exclusions=Exclusions(
+            title_words=(),
+            description_words=(),
+            technologies=(),
+            required_languages=(),
+            seniority=(),
+            companies=(),
+            sectors=(),
+            contract_types=(),
+        ),
+        rubric=Rubric(
+            stack_fit=30,
+            seniority=15,
+            modality_and_location=15,
+            salary=15,
+            company_trust=15,
+            company_size=10,
+        ),
+        rules=Rules(missing_salary_does_not_penalize=True, company_trust_signals=()),
+        accepted_languages=("español",),
+    )
+
+
+def _query_params(url: str) -> dict[str, list[str]]:
+    return parse_qs(urlsplit(url).query, keep_blank_values=True)
+
+
+# Constantes y mapas
+
+
+def test_la_url_base_no_lleva_parametros() -> None:
     assert LINKEDIN_JOBS_SEARCH_URL == "https://www.linkedin.com/jobs/search/"
-    assert F_TPR_PREFIX == "f_TPR="
-    assert F_WT_CODES == {
-        Modality.ONSITE: "1",
-        Modality.REMOTE: "2",
-        Modality.HYBRID: "3",
+    assert "?" not in LINKEDIN_JOBS_SEARCH_URL
+    assert not hasattr(search_url, "build_search_url")
+    assert not hasattr(search_url, "build_search_urls")
+    assert not hasattr(search_url, "F_WT_CODES")
+
+
+def test_el_mapa_de_ubicaciones_tiene_los_ids_verificados() -> None:
+    assert GEO_IDS == {
+        "Unión Europea": "91000000",
+        "España": "105646813",
+        "Polonia": "105072130",
+        "Madrid": "100994331",
+        "Madrid y alrededores": "90009790",
     }
-    assert Modality.UNKNOWN not in F_WT_CODES
 
 
-# Escenario 1: URL builder básica
+def test_madrid_y_madrid_y_alrededores_tienen_geo_id() -> None:
+    assert GEO_IDS["Madrid"] == "100994331"
+    assert GEO_IDS["Madrid y alrededores"] == "90009790"
 
 
-def test_build_search_url_basic_params() -> None:
+def test_el_texto_de_modalidad_y_las_fechas_son_los_verificados() -> None:
+    assert MODALITY_TEXT == {
+        Modality.REMOTE: "remote",
+        Modality.HYBRID: "hybrid",
+        Modality.ONSITE: "on-site",
+    }
+    assert Modality.UNKNOWN not in MODALITY_TEXT
+    assert DATE_LABELS == {
+        "r86400": "Últimas 24 horas",
+        "r604800": "Última semana",
+        "r2592000": "Último mes",
+    }
+
+
+# Escenario 1: la consulta se escribe y no hay parámetros
+
+
+def test_una_search_da_un_paso_con_consulta_ubicacion_y_fecha() -> None:
     search = _search(
         roles=("desarrollador backend", "ingeniero"),
-        locations=("Madrid", "Barcelona"),
+        locations=("España",),
         modalities=(Modality.REMOTE, Modality.HYBRID),
         posted_within="f_TPR=r86400",
     )
 
-    url = build_search_url(search)
+    steps = _steps_for(search)
 
-    parts = urlsplit(url)
-    assert parts.scheme == "https"
-    assert parts.netloc == "www.linkedin.com"
-    assert parts.path == "/jobs/search/"
-    assert url.startswith(f"{LINKEDIN_JOBS_SEARCH_URL}?")
-    assert not parts.fragment
-
-    query = _query(url)
-    assert query["keywords"] == ["desarrollador backend OR ingeniero"]
-    assert query["location"] == ["Madrid OR Barcelona"]
-    assert query["f_TPR"] == ["r86400"]
-    assert query["f_WT"] == ["2,3"]
-
-    order = [pair.split("=", 1)[0] for pair in parts.query.split("&")]
-    assert order == ["keywords", "location", "f_TPR", "f_WT"]
-
-    assert set(query) <= _ALLOWED_QUERY_KEYS
-    assert set(query).isdisjoint(_FORBIDDEN_QUERY_KEYS)
-
-
-def test_build_search_url_is_encoded_and_round_trips() -> None:
-    search = _search(
-        roles=("R&D", "a=b", "dato & prueba"),
-        locations=("Ciudad Real", "Córdoba"),
-        posted_within="",
-        modalities=(),
+    assert steps == (
+        SearchSteps(
+            query="desarrollador backend OR ingeniero remote or hybrid",
+            location="España",
+            posted_within="r86400",
+        ),
     )
 
-    url = build_search_url(search)
-    query_string = urlsplit(url).query
 
-    assert " " not in query_string
-    assert "&" not in query_string.split("&", 1)[0].split("=", 1)[1]
-    query = _query(url)
-    assert query["keywords"] == ["R&D OR a=b OR dato & prueba"]
-    assert query["location"] == ["Ciudad Real OR Córdoba"]
-
-
-def test_build_search_url_omits_empty_query_entirely() -> None:
-    search = _search(roles=(), locations=(), modalities=(), posted_within="")
-
-    url = build_search_url(search)
-
-    assert url == LINKEDIN_JOBS_SEARCH_URL
-    assert "?" not in url
-
-
-def test_build_search_url_custom_base_without_own_query_or_fragment() -> None:
-    search = _search(roles=("backend",), locations=(), modalities=(), posted_within="")
-
-    url = build_search_url(
-        search,
-        base_url="https://www.linkedin.com/jobs/search/?foo=bar&baz=qux#seccion",
+def test_modalidad_remota_se_escribe_como_texto() -> None:
+    steps = _steps_for(
+        _search(roles=("Python developer",), modalities=(Modality.REMOTE,))
     )
 
-    parts = urlsplit(url)
-    assert parts.path == "/jobs/search/"
-    assert parts.fragment == ""
-    assert _query(url) == {"keywords": ["backend"]}
-    assert set(_query(url)).isdisjoint({"foo", "baz"})
+    assert steps[0].query == "Python developer remote"
 
 
-# Escenario 2: modalidades
+def test_la_consulta_se_construye_sin_urls_ni_parametros() -> None:
+    steps = _steps_for(
+        _search(
+            roles=("R&D", "a=b"),
+            locations=("Madrid",),
+            modalities=(Modality.REMOTE, Modality.HYBRID, Modality.ONSITE),
+            posted_within="r604800",
+        )
+    )
+
+    assert steps[0].query == "R&D OR a=b remote or hybrid or on-site"
+    assert "://" not in steps[0].query
+    assert "?" not in steps[0].query
 
 
-def test_build_search_url_f_wt_modalities() -> None:
-    # Mapeo individual: remote→2, hybrid→3, onsite→1; unknown no aporta.
-    assert _f_wt((Modality.REMOTE,)) == ["2"]
-    assert _f_wt((Modality.HYBRID,)) == ["3"]
-    assert _f_wt((Modality.ONSITE,)) == ["1"]
-    assert _f_wt((Modality.UNKNOWN,)) is None
-
-    # Varias: comma-joined, sin repetidos, orden por F_WT_CODES; unknown descartado.
-    assert _f_wt(
-        (Modality.REMOTE, Modality.HYBRID, Modality.ONSITE, Modality.UNKNOWN)
-    ) == ["1,2,3"]
-    assert _f_wt((Modality.REMOTE, Modality.REMOTE, Modality.HYBRID)) == ["2,3"]
-    assert _f_wt((Modality.HYBRID, Modality.REMOTE)) == ["2,3"]
-    assert _f_wt((Modality.ONSITE, Modality.ONSITE)) == ["1"]
-
-    # Sin código → sin f_WT.
-    assert _f_wt(()) is None
-    assert _f_wt((Modality.UNKNOWN, Modality.UNKNOWN)) is None
+# Escenario 2: la ubicación se valida con el mapa
 
 
-# Escenario 3: idiomas
+def test_una_ubicacion_fuera_del_mapa_falla_con_unknown_location() -> None:
+    with pytest.raises(DomainError) as exc_info:
+        _steps_for(_search(locations=("Barcelona",)))
+
+    assert exc_info.value.code == "search.location.unknown_location"
+    assert exc_info.value.kind is Kind.VALIDATION
 
 
-def test_build_search_url_ignores_accepted_languages(
-    criteria: Callable[..., Criteria],
+def test_con_mas_de_una_ubicacion_falla_con_several_locations() -> None:
+    with pytest.raises(DomainError) as exc_info:
+        _steps_for(_search(locations=("Madrid", "España")))
+
+    assert exc_info.value.code == "search.location.several_locations"
+    assert exc_info.value.kind is Kind.VALIDATION
+
+
+def test_las_ubicaciones_vacias_se_ignoran_y_queda_una() -> None:
+    steps = _steps_for(_search(locations=("", "   ", "Madrid", "")))
+
+    assert steps[0].location == "Madrid"
+
+
+def test_sin_ubicacion_el_paso_no_tiene_ubicacion() -> None:
+    steps = _steps_for(_search(locations=()))
+
+    assert steps[0].location is None
+
+
+# CB-01: sin roles la búsqueda no existe
+
+
+@pytest.mark.parametrize("roles", [(), ("", "   ")])
+def test_sin_roles_falla_con_no_roles_antes_de_navegar(
+    roles: tuple[str, ...],
 ) -> None:
-    base = criteria()
-    with_languages = criteria(accepted_languages=("español", "inglés", "alemán"))
-    without_languages = criteria(accepted_languages=())
+    with pytest.raises(DomainError) as exc_info:
+        _steps_for(_search(roles=roles))
 
-    urls_base = build_search_urls(base)
-    assert build_search_urls(with_languages) == urls_base
-    assert build_search_urls(without_languages) == urls_base
-
-    for url in urls_base:
-        assert set(_query(url)).isdisjoint(_FORBIDDEN_QUERY_KEYS)
-        assert set(_query(url)).isdisjoint({"lang", "language", "accepted_languages"})
+    assert exc_info.value.code == "search.roles.no_roles"
+    assert exc_info.value.kind is Kind.VALIDATION
 
 
-def test_build_search_urls_ignores_preferences_exclusions_rubric_rules_limits(
-    criteria: Callable[..., Criteria],
-) -> None:
-    base = criteria()
-    noisy = criteria(accepted_languages=("español",))
-
-    assert build_search_urls(noisy) == build_search_urls(base)
-    for url in build_search_urls(base):
-        assert set(_query(url)) <= _ALLOWED_QUERY_KEYS
+# CB-02: sin modalidades, la consulta son solo los roles
 
 
-def test_preferences_modality_does_not_add_f_wt(
-    criteria: Callable[..., Criteria],
-) -> None:
-    # `preferences.modality` no añade `f_WT`; solo `Search.modalities` lo fija.
-    search = _search(modalities=(), posted_within="", roles=(), locations=())
-    no_f_wt = build_search_url(search)
-    assert "f_WT" not in _query(no_f_wt)
+def test_sin_modalidades_la_consulta_son_solo_los_roles() -> None:
+    steps = _steps_for(_search(roles=("backend", "frontend"), modalities=()))
 
-    configured = criteria(searches=(search,))
-    for url in build_search_urls(configured):
-        assert "f_WT" not in _query(url)
+    assert steps[0].query == "backend OR frontend"
 
 
-# Escenario 4: f_TPR
+def test_modalidad_unknown_no_entra_en_la_consulta() -> None:
+    steps = _steps_for(_search(roles=("backend",), modalities=(Modality.UNKNOWN,)))
+
+    assert steps[0].query == "backend"
+
+
+def test_modalidades_se_escriben_en_orden_fijo_y_sin_repetidos() -> None:
+    steps = _steps_for(
+        _search(
+            roles=("backend",),
+            modalities=(Modality.ONSITE, Modality.REMOTE, Modality.REMOTE),
+        )
+    )
+
+    assert steps[0].query == "backend remote or on-site"
+
+
+# CB-03: la ubicación sin id verificado es validación; Madrid tiene entrada
+
+
+def test_madrid_y_madrid_y_alrededores_son_ubicaciones_validas() -> None:
+    for location in ("Madrid", "Madrid y alrededores"):
+        steps = _steps_for(_search(locations=(location,)))
+        assert steps[0].location == location
+
+
+# CB-05: posted_within vacío no aplica fecha
+
+
+@pytest.mark.parametrize("posted_within", ["", "   ", "f_TPR=", "f_TPR=   "])
+def test_posted_within_vacio_no_aplica_fecha(posted_within: str) -> None:
+    steps = _steps_for(_search(posted_within=posted_within))
+
+    assert steps[0].posted_within == ""
 
 
 @pytest.mark.parametrize(
@@ -217,172 +288,65 @@ def test_preferences_modality_does_not_add_f_wt(
         ("r86400", "r86400"),
         ("f_TPR=r604800", "r604800"),
         ("r2592000", "r2592000"),
-        ("f_TPR=r2592000", "r2592000"),
+        ("f_TPR=f_TPR=r2592000", "r2592000"),
     ],
 )
-def test_build_search_url_f_tpr(posted_within: str, expected: str) -> None:
-    url = build_search_url(_search(posted_within=posted_within))
-    assert _query(url)["f_TPR"] == [expected]
-    # No se duplica el prefijo ni se inventa `f_TPR=f_TPR=...`.
-    assert _query(url)["f_TPR"][0].startswith("f_TPR=") is False
+def test_posted_within_quita_el_prefijo_heredado(
+    posted_within: str, expected: str
+) -> None:
+    steps = _steps_for(_search(posted_within=posted_within))
+
+    assert steps[0].posted_within == expected
 
 
-@pytest.mark.parametrize(
-    "posted_within",
-    ["", "   ", "f_TPR=", "f_TPR=   ", F_TPR_PREFIX],
-)
-def test_build_search_url_f_tpr_omitted_when_empty(posted_within: str) -> None:
-    url = build_search_url(_search(posted_within=posted_within))
-    assert "f_TPR" not in _query(url)
+def test_posted_within_desconocido_falla_con_validacion() -> None:
+    with pytest.raises(DomainError) as exc_info:
+        _steps_for(_search(posted_within="r999"))
+
+    assert exc_info.value.code == "search.posted_within.invalid_posted_within"
 
 
-def test_build_search_url_f_tpr_prefix_removed_not_duplicated() -> None:
-    url = build_search_url(_search(posted_within="f_TPR=r86400"))
-    assert _query(url)["f_TPR"] == ["r86400"]
-    assert "f_TPR=f_TPR=" not in url
+# Varias búsquedas: un paso por `Search`, en orden, sin duplicados exactos
 
 
-# Escenario 5: varias búsquedas
-
-
-def test_build_search_urls_one_per_search_ordered(
+def test_un_paso_por_search_en_orden_y_sin_duplicados(
     criteria: Callable[..., Criteria],
 ) -> None:
     first = _search(roles=("backend",), locations=("Madrid",))
-    second = _search(
-        roles=("frontend", "mobile"),
-        locations=("Barcelona",),
-        modalities=(Modality.HYBRID,),
-        posted_within="r604800",
-    )
-    third = _search(roles=("datos",), locations=("Remoto",))
+    second = _search(roles=("frontend", "mobile"), locations=("España",))
+    third = _search(roles=("datos",), locations=())
 
-    configured = criteria(searches=(first, second, third))
-    urls = build_search_urls(configured)
+    configured = _criteria_with(criteria, first, first, second, third)
+    steps = build_search_steps(configured)
 
-    assert urls == (
-        build_search_url(first),
-        build_search_url(second),
-        build_search_url(third),
-    )
-    assert len(urls) == 3
-    # Una `keywords` por búsqueda; roles unidos con ` OR `; orden preservado.
-    assert _query(urls[0])["keywords"] == ["backend"]
-    assert _query(urls[1])["keywords"] == ["frontend OR mobile"]
-    assert _query(urls[2])["keywords"] == ["datos"]
-    assert _query(urls[1])["f_TPR"] == ["r604800"]
+    assert [step.query for step in steps] == [
+        "backend remote",
+        "frontend OR mobile remote",
+        "datos remote",
+    ]
+    assert len(steps) == 3
 
 
-def test_build_search_urls_deduplicates_exact_duplicates(
-    criteria: Callable[..., Criteria],
-) -> None:
-    search = _search(roles=("backend",), locations=("Madrid",))
-    same = _search(roles=("backend",), locations=("Madrid",))
-    different = _search(roles=("frontend",), locations=("Madrid",))
-
-    configured = criteria(searches=(search, same, different, search))
-    urls = build_search_urls(configured)
-
-    assert urls == (build_search_url(search), build_search_url(different))
-
-
-def test_build_search_urls_does_not_use_limits_max_searches(
-    criteria: Callable[..., Criteria],
-) -> None:
+def test_no_usa_limits_max_searches(criteria: Callable[..., Criteria]) -> None:
     searches = tuple(
         _search(roles=(f"rol {i}",), locations=("Madrid",)) for i in range(5)
     )
     limits = criteria().limits.model_copy(update={"max_searches": 1})
+
     configured = criteria(searches=searches, limits=limits)
 
-    assert len(build_search_urls(configured)) == 5
+    assert len(build_search_steps(configured)) == 5
 
 
-def test_build_search_urls_empty_searches(criteria: Callable[..., Criteria]) -> None:
-    assert build_search_urls(criteria(searches=())) == ()
+def test_sin_searches_no_hay_pasos(criteria: Callable[..., Criteria]) -> None:
+    assert build_search_steps(criteria(searches=())) == ()
 
 
-def test_build_search_urls_custom_base(criteria: Callable[..., Criteria]) -> None:
-    base_url = "https://www.linkedin.com/jobs/search/"
-    configured = criteria()
-    assert build_search_urls(configured, base_url=base_url) == build_search_urls(
-        configured
-    )
+# Ninguna URL que el código construye lleva keywords, geoId, f_TPR ni f_WT
 
 
-# Escenario 6: roles/ubicaciones vacíos (CB-04)
+def test_la_url_que_el_codigo_usa_no_lleva_claves_prohibidas() -> None:
+    query = _query_params(LINKEDIN_JOBS_SEARCH_URL)
 
-
-def test_build_search_url_omits_empty_keywords_and_location() -> None:
-    # Sin roles → sin `keywords`.
-    no_roles = build_search_url(_search(roles=(), posted_within="", modalities=()))
-    assert "keywords" not in _query(no_roles)
-    assert _query(no_roles) == {"location": ["Madrid"]}
-
-    # Sin ubicaciones → sin `location`.
-    no_locations = build_search_url(
-        _search(locations=(), posted_within="", modalities=())
-    )
-    assert "location" not in _query(no_locations)
-    assert _query(no_locations) == {"keywords": ["desarrollador backend"]}
-
-    # Roles/ubicaciones vacías dentro de la tupla se ignoran; nunca cadena vacía.
-    with_blanks = build_search_url(
-        _search(
-            roles=("", "   ", "backend", ""),
-            locations=("", "   ", "Madrid", ""),
-            posted_within="",
-            modalities=(),
-        )
-    )
-    query = _query(with_blanks)
-    assert query["keywords"] == ["backend"]
-    assert query["location"] == ["Madrid"]
-    assert "" not in query.values()
-
-    # Nada en absoluto → sin query.
-    assert (
-        build_search_url(
-            _search(roles=(), locations=(), modalities=(), posted_within="")
-        )
-        == LINKEDIN_JOBS_SEARCH_URL
-    )
-
-
-# CB-05: `posted_within` vacío / `f_TPR=` solo → sin f_TPR; prefijo eliminado.
-
-
-def test_f_tpr_prefix_stripping() -> None:
-    assert _query(build_search_url(_search(posted_within="f_TPR=r86400")))["f_TPR"] == [
-        "r86400"
-    ]
-    assert _query(build_search_url(_search(posted_within="r86400")))["f_TPR"] == [
-        "r86400"
-    ]
-    assert "f_TPR" not in _query(build_search_url(_search(posted_within="")))
-    assert "f_TPR" not in _query(build_search_url(_search(posted_within="f_TPR=")))
-
-
-# CB-06: `modalities` vacío → sin f_WT; unknown descartado; varias comma-joined.
-
-
-def test_f_wt_empty_unknown_and_duplicates() -> None:
-    assert "f_WT" not in _query(build_search_url(_search(modalities=())))
-    assert "f_WT" not in _query(
-        build_search_url(_search(modalities=(Modality.UNKNOWN,)))
-    )
-    url = build_search_url(
-        _search(modalities=(Modality.REMOTE, Modality.UNKNOWN, Modality.REMOTE))
-    )
-    assert _query(url)["f_WT"] == ["2"]
-
-
-# RNF-01 / RF-22: dominio puro, sin E/S, sin parámetros añadidos; `Modality` intacto.
-
-
-def test_no_io_and_no_extra_params(criteria: Callable[..., Criteria]) -> None:
-    for url in build_search_urls(criteria()):
-        assert set(_query(url)) <= _ALLOWED_QUERY_KEYS
-        assert set(_query(url)).isdisjoint(_FORBIDDEN_QUERY_KEYS)
-    # `Modality` sigue siendo remote|hybrid|onsite|unknown.
-    assert {m.value for m in Modality} == {"remote", "hybrid", "onsite", "unknown"}
+    assert query == {}
+    assert set(query).isdisjoint(_FORBIDDEN_QUERY_KEYS)

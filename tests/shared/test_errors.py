@@ -31,8 +31,16 @@ def test_catalog_is_shared() -> None:
         / "domain"
         / "errors.py"
     ).exists()
-    assert set(REASONS) == {"weights_sum"}
+    assert set(REASONS) == {
+        "weights_sum",
+        "no_roles",
+        "unknown_location",
+        "several_locations",
+        "geo_mismatch",
+        "invalid_posted_within",
+    }
     assert REASONS["weights_sum"].kind == Kind.VALIDATION
+    assert all(spec.kind == Kind.VALIDATION for spec in REASONS.values())
 
 
 def test_domain_error_factory() -> None:

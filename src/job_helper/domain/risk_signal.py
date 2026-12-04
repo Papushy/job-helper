@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from enum import StrEnum
 
-CAPTCHA_URL_MARKERS = ("/checkpoint",)
+CAPTCHA_URL_MARKERS = ("/checkpoint", "uc=scraping")
 CAPTCHA_TITLE_MARKERS = ("captcha", "checkpoint")
-CAPTCHA_CONTENT_MARKERS = (
+CHALLENGE_FRAME_MARKERS = ("/checkpoint", "captcha", "uc=scraping")
+TELEMETRY_FRAME_MARKERS = (
     "li.protechts.net",
     "cs.ns1p.net",
     "merchantpool1.linkedin.com",
-    "recaptcha/enterprise",
-    "uc=scraping",
+    "www.google.com/recaptcha/enterprise/anchor",
 )
 UNUSUAL_ACTIVITY_TITLE_MARKERS = (
     "unusual activity",
@@ -29,47 +30,77 @@ class RiskSignal(StrEnum):
     SESSION_CLOSED = "session_closed"
 
 
-def _contains_any(markers: tuple[str, ...], text: str) -> bool:
-    return any(marker in text for marker in markers)
+class RiskOrigin(StrEnum):
+    URL = "url"
+    TITLE = "título"
+    IFRAME = "iframe"
+
+
+@dataclass(frozen=True, slots=True)
+class RiskDetection:
+    """Señal detectada, el marcador que coincidió y el origen donde estaba."""
+
+    signal: RiskSignal
+    marker: str
+    origin: RiskOrigin
+
+
+def is_telemetry_frame_url(frame_url: str) -> bool:
+    """Indica si un frame es de telemetría conocida, que nunca frena."""
+    normalized = frame_url.casefold()
+    return any(marker in normalized for marker in TELEMETRY_FRAME_MARKERS)
+
+
+def _first_marker(markers: tuple[str, ...], text: str) -> str | None:
+    return next((marker for marker in markers if marker in text), None)
 
 
 def detect_risk(
     *,
     url: str,
     title: str,
-    content: str = "",
-    frame_urls: Iterable[str] = (),
-) -> RiskSignal | None:
+    visible_frame_urls: Iterable[str] = (),
+) -> RiskDetection | None:
     """Clasifica la página por la primera señal de riesgo que coincida.
 
-    El contenido y las URLs de los frames también se inspeccionan: LinkedIn
-    sirve la verificación en iframes (`li.protechts.net`, `cs.ns1p.net`,
-    `merchantpool1.linkedin.com`, `recaptcha/enterprise`, `uc=scraping`)
-    mientras la URL y el título siguen siendo los de la oferta. Sin mirar el
-    HTML ni las URLs de los frames esa señal pasa desapercibida.
+    Los frames de telemetría conocida se descartan antes de cualquier otra
+    regla. Los frames restantes que llegan visibles frenan si su URL tiene un
+    marcador de desafío. Las URLs de los frames no se devuelven ni se guardan.
     """
     normalized_url = url.casefold()
     normalized_title = title.casefold()
-    normalized_content = content.casefold()
-    normalized_frame_urls = tuple(frame_url.casefold() for frame_url in frame_urls)
 
-    if (
-        _contains_any(CAPTCHA_URL_MARKERS, normalized_url)
-        or _contains_any(CAPTCHA_TITLE_MARKERS, normalized_title)
-        or _contains_any(CAPTCHA_CONTENT_MARKERS, normalized_content)
-        or any(
-            _contains_any(CAPTCHA_CONTENT_MARKERS, frame_url)
-            for frame_url in normalized_frame_urls
+    url_marker = _first_marker(CAPTCHA_URL_MARKERS, normalized_url)
+    if url_marker is not None:
+        return RiskDetection(RiskSignal.CAPTCHA, url_marker, RiskOrigin.URL)
+
+    title_marker = _first_marker(CAPTCHA_TITLE_MARKERS, normalized_title)
+    if title_marker is not None:
+        return RiskDetection(RiskSignal.CAPTCHA, title_marker, RiskOrigin.TITLE)
+
+    for frame_url in visible_frame_urls:
+        if is_telemetry_frame_url(frame_url):
+            continue
+        frame_marker = _first_marker(CHALLENGE_FRAME_MARKERS, frame_url.casefold())
+        if frame_marker is not None:
+            return RiskDetection(RiskSignal.CAPTCHA, frame_marker, RiskOrigin.IFRAME)
+
+    unusual_marker = _first_marker(UNUSUAL_ACTIVITY_TITLE_MARKERS, normalized_title)
+    if unusual_marker is not None:
+        return RiskDetection(
+            RiskSignal.UNUSUAL_ACTIVITY, unusual_marker, RiskOrigin.TITLE
         )
-    ):
-        return RiskSignal.CAPTCHA
 
-    if _contains_any(UNUSUAL_ACTIVITY_TITLE_MARKERS, normalized_title):
-        return RiskSignal.UNUSUAL_ACTIVITY
+    closed_url_marker = _first_marker(SESSION_CLOSED_URL_MARKERS, normalized_url)
+    if closed_url_marker is not None:
+        return RiskDetection(
+            RiskSignal.SESSION_CLOSED, closed_url_marker, RiskOrigin.URL
+        )
 
-    if _contains_any(SESSION_CLOSED_URL_MARKERS, normalized_url) or _contains_any(
-        SESSION_CLOSED_TITLE_MARKERS, normalized_title
-    ):
-        return RiskSignal.SESSION_CLOSED
+    closed_title_marker = _first_marker(SESSION_CLOSED_TITLE_MARKERS, normalized_title)
+    if closed_title_marker is not None:
+        return RiskDetection(
+            RiskSignal.SESSION_CLOSED, closed_title_marker, RiskOrigin.TITLE
+        )
 
     return None

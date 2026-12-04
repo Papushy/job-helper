@@ -10,7 +10,7 @@ import pytest
 
 from job_helper.application.run_brake import RiskDetectedError, build_run_brake
 from job_helper.domain.criteria import Limits
-from job_helper.domain.risk_signal import RiskSignal
+from job_helper.domain.risk_signal import RiskOrigin, RiskSignal
 from job_helper.infrastructure.storage.run_block import FileRunBlocker
 from job_helper.infrastructure.storage.run_log import JsonRunLog
 
@@ -74,7 +74,11 @@ def test_ejecucion_frenada_deja_bloqueo_y_log_reales(tmp_path: Path) -> None:
         "max_offers_opened": 7,
         "max_profiles_visited": 4,
         "signal": "captcha",
+        "signal_marker": "/checkpoint",
+        "signal_origin": "url",
+        "notices": [],
         "result": "stopped_by_risk",
     }
     assert list(payload) == list(expected)
     assert payload == expected
+    assert RiskOrigin.URL.value == payload["signal_origin"]

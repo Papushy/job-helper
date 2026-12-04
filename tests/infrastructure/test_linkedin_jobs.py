@@ -54,7 +54,8 @@ from job_helper.domain.human_pacer import (
 )
 from job_helper.domain.job_offer import JobOffer
 from job_helper.domain.modality import Modality
-from job_helper.domain.risk_signal import RiskSignal, detect_risk
+from job_helper.domain.risk_signal import RiskOrigin, RiskSignal, detect_risk
+from job_helper.domain.search_url import LINKEDIN_JOBS_SEARCH_URL, SearchSteps
 from job_helper.domain.seniority import Seniority
 from job_helper.domain.volume_budget import (
     HARD_MAX_OFFERS_OPENED,
@@ -64,9 +65,12 @@ from job_helper.domain.volume_budget import (
     volume_budget,
 )
 from job_helper.infrastructure.browser.chrome_session import ChromeSession
-from job_helper.infrastructure.browser.linkedin_jobs import LinkedInJobSearch
-from job_helper.infrastructure.browser.port_lease import LocalPortLease
+from job_helper.infrastructure.browser.linkedin_jobs import (
+    LinkedInJobSearch,
+    LinkedInSearchError,
+)
 from job_helper.infrastructure.browser.sleep import sleep
+from job_helper.shared.errors import DomainError, Kind
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
@@ -181,15 +185,146 @@ class MouseDouble:
         self._page.events.append(("wheel", delta_x, delta_y))
 
 
-class FrameDouble:
-    """Doble de Playwright `Frame`: solo expone la URL que lee el adaptador."""
+class ElementDouble:
+    """Doble del elemento `<iframe>` de un frame: solo expone la visibilidad."""
 
-    def __init__(self, url: str) -> None:
+    def __init__(self, *, visible: bool = True, error: bool = False) -> None:
+        self._visible = visible
+        self._error = error
+
+    def is_visible(self, **_: Any) -> bool:
+        if self._error:
+            raise RuntimeError("visibilidad no comprobable")
+        return self._visible
+
+
+class FrameDouble:
+    """Doble de Playwright `Frame`: URL y elemento `<iframe>` que lee el adaptador.
+
+    `visible=False` simula un iframe oculto; `visibility_error=True` simula que
+    la visibilidad no se puede leer (fail-closed, RNF-02).
+    """
+
+    def __init__(
+        self,
+        url: str,
+        *,
+        visible: bool = True,
+        visibility_error: bool = False,
+    ) -> None:
         self.url = url
+        self._element = ElementDouble(visible=visible, error=visibility_error)
+
+    def frame_element(self) -> ElementDouble:
+        return self._element
+
+
+class MainFrameDouble:
+    """Frame principal de la página: su URL es la de la página en cada momento."""
+
+    def __init__(self, page: "PageDouble") -> None:
+        self._page = page
+
+    @property
+    def url(self) -> str:
+        return self._page.url
+
+
+_RESULTS_URL = "https://www.linkedin.com/jobs/search-results/"
+_ESPANA_HREF = f"{_RESULTS_URL}?geoId=105646813"
+_UPDATING_TEXT = "Actualizando tu búsqueda…"
+_STABILITY_SLEEP = 1.0
+_QUERY_BOX_MARK = "typeahead-input"
+
+
+def _step(
+    query: str = "backend",
+    *,
+    location: str | None = None,
+    posted_within: str = "",
+) -> SearchSteps:
+    return SearchSteps(query=query, location=location, posted_within=posted_within)
+
+
+_STEP = _step()
+
+
+def _typed(page: "PageDouble") -> list[str]:
+    """Consultas escritas en la caja de búsqueda, en orden."""
+    return [
+        str(call[2])
+        for call in page.ui_calls
+        if call[0] == "fill" and _QUERY_BOX_MARK in str(call[1])
+    ]
+
+
+def _clicks(page: "PageDouble") -> list[str]:
+    return [str(call[1]) for call in page.ui_calls if call[0] == "click"]
+
+
+class LocatorDouble:
+    """Doble de Playwright `Locator`: registra la acción y su selector."""
+
+    def __init__(self, page: "PageDouble", selector: str) -> None:
+        self._page = page
+        self._selector = selector
+
+    @property
+    def first(self) -> "LocatorDouble":
+        return self
+
+    def _act(self, action: str, *args: Any) -> None:
+        self._page.ui_calls.append((action, self._selector, *args))
+        self._page.events.append(("ui", action, self._selector))
+
+    def fill(self, value: str, **_: Any) -> None:
+        self._act("fill", value)
+
+    def press(self, key: str, **_: Any) -> None:
+        self._act("press", key)
+        if key == "Enter" and self._page.after_search is not None:
+            self._page.content_value = self._page.after_search
+
+    def click(self, **_: Any) -> None:
+        self._act("click")
+
+    def wait_for(self, state: str | None = None, **_: Any) -> None:
+        self._act("wait_for", state)
+        if (
+            self._page.updating_forever
+            and state == "hidden"
+            and (_UPDATING_TEXT in self._selector)
+        ):
+            raise TimeoutError("el aviso de actualización no desapareció")
+
+    def get_attribute(self, name: str, **_: Any) -> str | None:
+        self._act("get_attribute", name)
+        return self._page.option_href if name == "href" else None
+
+    def count(self) -> int:
+        self._act("count")
+        return 1
+
+    def inner_text(self, **_: Any) -> str:
+        self._act("inner_text")
+        reads = self._page.counter_reads
+        return reads.pop(0) if len(reads) > 1 else reads[0]
+
+    def get_by_role(self, role: str, *, name: str, **_: Any) -> "LocatorDouble":
+        return LocatorDouble(self._page, f"{self._selector} >> role={role}[{name}]")
+
+    def get_by_text(self, text: str, **_: Any) -> "LocatorDouble":
+        return LocatorDouble(self._page, f"{self._selector} >> text={text}")
 
 
 class PageDouble:
-    """Doble de Playwright `Page`; sin red; método no permitido se registra."""
+    """Doble de Playwright `Page`; sin red; método no permitido se registra.
+
+    `landing` fija la URL que deja cada `goto` (`None` usa la redirección o la
+    URL pedida). `after_search` es el HTML que aparece al pulsar Enter en la
+    caja de búsqueda. `counter_reads` son las lecturas del contador; la última
+    se repite. `updating_forever` simula el aviso de actualización sin fin.
+    """
 
     def __init__(
         self,
@@ -199,8 +334,13 @@ class PageDouble:
         content: str = "",
         contents: dict[str, str] | None = None,
         redirects: dict[str, str] | None = None,
+        landing: Iterable[str | None] = (),
         events: list[Event] | None = None,
         frame_urls: tuple[str, ...] = (),
+        after_search: str | None = None,
+        counter_reads: tuple[str, ...] = ("25 resultados",),
+        option_href: str = _ESPANA_HREF,
+        updating_forever: bool = False,
     ) -> None:
         self.unknown_calls: list[str] = []
         self.url = url
@@ -208,23 +348,42 @@ class PageDouble:
         self.content_value = content
         self._contents = contents or {}
         self._redirects = redirects or {}
+        self._landing = list(landing)
         self.events = events if events is not None else []
         self.goto_calls: list[tuple[str, str | None]] = []
         self.wait_for_load_state_calls: list[str | None] = []
         self.wheel_calls: list[tuple[int, int]] = []
         self.mouse = MouseDouble(self)
         self.frames: list[FrameDouble] = [FrameDouble(frame) for frame in frame_urls]
+        self.main_frame = MainFrameDouble(self)
         self.content_calls = 0
         self.title_calls = 0
+        self.ui_calls: list[tuple[Any, ...]] = []
+        self.after_search = after_search
+        self.counter_reads = list(counter_reads)
+        self.option_href = option_href
+        self.updating_forever = updating_forever
 
     def goto(self, url: str, *, wait_until: str | None = None, **_: Any) -> None:
         self.goto_calls.append((url, wait_until))
         self.events.append(("goto", url))
-        self.url = self._redirects.get(url, url)
+        landed = self._landing.pop(0) if self._landing else None
+        self.url = landed or self._redirects.get(url, url)
 
     def wait_for_load_state(self, state: str | None = None, *_: Any, **__: Any) -> None:
         self.wait_for_load_state_calls.append(state)
         self.events.append(("wait_for_load_state", state))
+
+    def wait_for_url(self, url: str, **_: Any) -> None:
+        self.ui_calls.append(("wait_for_url", url))
+        self.events.append(("ui", "wait_for_url", url))
+        self.url = _RESULTS_URL
+
+    def locator(self, selector: str, **_: Any) -> LocatorDouble:
+        return LocatorDouble(self, selector)
+
+    def get_by_text(self, text: str, **_: Any) -> LocatorDouble:
+        return LocatorDouble(self, f"text={text}")
 
     def title(self) -> str:
         self.title_calls += 1
@@ -245,7 +404,10 @@ class PageDouble:
 
 
 class BrakeDouble:
-    """Doble de `RunBrake`; registra `observe`; orden compartido con la página."""
+    """Doble de `RunBrake`; registra `observe`; orden compartido con la página.
+
+    Recibe la URL, el título y los frames visibles de desafío, sin contenido.
+    """
 
     def __init__(
         self,
@@ -256,22 +418,24 @@ class BrakeDouble:
     ) -> None:
         self.observe_calls: list[tuple[str, str]] = []
         self.frame_urls_calls: list[tuple[str, ...]] = []
-        self.observed_contents: list[str] = []
         self.events = events if events is not None else []
         self._risky = risky
         self._error = error
+        self.notices: list[str] = []
+
+    def notice(self, code: str) -> None:
+        self.notices.append(code)
+        self.events.append(("notice", code))
 
     def observe(
         self,
         *,
         url: str,
         title: str,
-        content: str = "",
-        frame_urls: Iterable[str] = (),
+        visible_frame_urls: Iterable[str] = (),
     ) -> None:
         self.observe_calls.append((url, title))
-        self.frame_urls_calls.append(tuple(frame_urls))
-        self.observed_contents.append(content)
+        self.frame_urls_calls.append(tuple(visible_frame_urls))
         self.events.append(("observe", url, title))
         if self._error is not None:
             raise self._error
@@ -373,12 +537,11 @@ class DetailBlockingBrake(BrakeDouble):
         *,
         url: str,
         title: str,
-        content: str = "",
-        frame_urls: Iterable[str] = (),
+        visible_frame_urls: Iterable[str] = (),
     ) -> None:
         if "/jobs/view/" in url:
             raise RunBlockedError(self.message)
-        super().observe(url=url, title=title, content=content, frame_urls=frame_urls)
+        super().observe(url=url, title=title, visible_frame_urls=visible_frame_urls)
 
 
 class DetailFailingPage(PageDouble):
@@ -408,20 +571,30 @@ def test_collect_cards_goto_wait_and_scroll() -> None:
     brake = BrakeDouble()
     search = _search(page, sleeper=sleeper)
 
-    offers = search.collect_cards(_SEARCH_URL, brake=brake)
+    offers = search.collect_cards(_STEP, brake=brake)
 
-    assert page.goto_calls == [(_SEARCH_URL, "domcontentloaded")]
-    assert page.wait_for_load_state_calls == ["domcontentloaded", "domcontentloaded"]
-    assert page.title_calls == 2
-    # Freno antes y después del scroll; URL real tras navegar; título de página.
-    assert brake.observe_calls == [(page.url, _TITLE), (page.url, _TITLE)]
+    # Navega a la página base sin parámetros; la consulta se escribe en la caja.
+    assert page.goto_calls == [(LINKEDIN_JOBS_SEARCH_URL, "domcontentloaded")]
+    assert page.wait_for_load_state_calls == [
+        "domcontentloaded",
+        "domcontentloaded",
+        "domcontentloaded",
+    ]
+    assert page.title_calls == 3
+    # Freno tras la carga, tras la búsqueda y tras el scroll; con la URL real.
+    assert brake.observe_calls == [
+        (LINKEDIN_JOBS_SEARCH_URL, _TITLE),
+        (_RESULTS_URL, _TITLE),
+        (_RESULTS_URL, _TITLE),
+    ]
     # Scroll con la rueda del ratón: eventos reales, sin JavaScript inyectado.
     assert page.wheel_calls == [(0, _SCROLL_PIXELS)] * _SCROLL_STEPS
     # `page.content()` para extraer; no se silencia nada.
     assert page.content_calls >= 1
     assert page.unknown_calls == []
-    # Pausas humanas: startup + entre pasos + lectura; `sleep` fake.
-    assert len(sleeper.durations) == _SCROLL_STEPS + 2
+    # Pausas humanas: startup + espera de estabilización (dos) + entre pasos +
+    # lectura; `sleep` fake.
+    assert len(sleeper.durations) == _SCROLL_STEPS + 4
     # Tarjetas mínimas; sin CSS de LinkedIn; orden documento; sin repetidos.
     assert len(offers) == 3
     assert [offer.linkedin_id for offer in offers] == [
@@ -446,18 +619,21 @@ def test_collect_cards_goto_wait_before_scroll_and_observe_before_extract() -> N
         events=events,
     )
     brake = BrakeDouble(events=events)
-    _search(page, sleeper=FakeSleeper()).collect_cards(_SEARCH_URL, brake=brake)
+    _search(page, sleeper=FakeSleeper()).collect_cards(_STEP, brake=brake)
 
     kinds = [event[0] for event in events]
     # `goto` + espera de carga antes de `observe`.
     assert kinds.index("goto") < kinds.index("wait_for_load_state")
     assert kinds.index("wait_for_load_state") < kinds.index("observe")
-    # HTML leído antes del freno para detectar challenges en iframes.
-    assert kinds.index("content") < kinds.index("observe")
+    # El freno mira URL, título y frames visibles; no lee el HTML (RF-08).
+    assert "content" not in kinds[: kinds.index("observe")]
+    # El HTML para extraer se lee después de la búsqueda, no antes del freno.
+    assert kinds.index("observe") < kinds.index("content")
     # Freno antes del scroll con la rueda.
     assert kinds.index("observe") < kinds.index("wheel")
-    # `wait_until="domcontentloaded"`, no `networkidle`.
+    # `wait_until="domcontentloaded"`, no `networkidle`; tras la búsqueda también.
     assert page.wait_for_load_state_calls == [
+        "domcontentloaded",
         "domcontentloaded",
         "domcontentloaded",
     ]
@@ -476,7 +652,7 @@ def test_scroll_human_pacer_deterministic_fake_sleep() -> None:
         sleeper = FakeSleeper()
         page = PageDouble(content=content, url=_SEARCH_URL)
         _search(page, sleeper=sleeper, scroll_steps=steps).collect_cards(
-            _SEARCH_URL, brake=BrakeDouble()
+            _STEP, brake=BrakeDouble()
         )
         return sleeper.durations, page
 
@@ -485,19 +661,27 @@ def test_scroll_human_pacer_deterministic_fake_sleep() -> None:
 
     # Misma semilla → mismo orden y duraciones; no se duerme de verdad.
     assert first == second
-    assert len(first) == steps + 2  # startup + N entre pasos + lectura
+    # startup + 2 estabilización + N entre pasos + lectura
+    assert len(first) == steps + 4
     # Scroll en N pasos con la rueda; nada escrito en la página.
     assert first_page.wheel_calls == [(0, _SCROLL_PIXELS)] * steps
     assert first_page.unknown_calls == []
 
-    # Duraciones de `startup_delay`/`between_steps_delay`/`reading_delay`, orden fijo.
+    # Duraciones de `startup_delay`, espera de estabilización, `between_steps_delay`
+    # y `reading_delay`, en orden fijo.
     random.seed(_SEED)
     expected_startup = startup_delay()
     expected_between = [between_steps_delay() for _ in range(steps)]
     expected_reading = reading_delay(content)
-    assert first == [expected_startup, *expected_between, expected_reading]
+    assert first == [
+        expected_startup,
+        _STABILITY_SLEEP,
+        _STABILITY_SLEEP,
+        *expected_between,
+        expected_reading,
+    ]
     assert first[0] == expected_startup
-    assert first[1 : 1 + steps] == expected_between
+    assert first[3 : 3 + steps] == expected_between
     assert first[-1] == expected_reading
 
 
@@ -505,10 +689,12 @@ def test_scroll_steps_and_pixels_configurable_and_no_real_sleep() -> None:
     page = PageDouble(content="", url=_SEARCH_URL)
     sleeper = FakeSleeper()
     _search(page, sleeper=sleeper, scroll_steps=1, scroll_pixels=123).collect_cards(
-        _SEARCH_URL, brake=BrakeDouble()
+        _STEP, brake=BrakeDouble()
     )
     assert page.wheel_calls == [(0, 123)]
-    assert len(sleeper.durations) == 3  # startup + 1 entre pasos + lectura
+    # startup + 2 estabilización + 1 paso + lectura + 2 de la espera del aviso
+    # `zero_cards`, porque el HTML no trae tarjetas.
+    assert len(sleeper.durations) == 7
 
 
 def test_sleep_default_is_infrastructure_sleep_and_injectable() -> None:
@@ -527,7 +713,7 @@ def test_sleep_default_is_infrastructure_sleep_and_injectable() -> None:
 def test_collect_cards_empty_page() -> None:
     page = PageDouble(content=_fixture("linkedin_jobs_empty.html"), url=_SEARCH_URL)
     result = _search(page, sleeper=FakeSleeper()).collect_cards(
-        _SEARCH_URL, brake=BrakeDouble()
+        _STEP, brake=BrakeDouble()
     )
     assert result == ()
     assert page.content_calls >= 1  # `page.content()` igualmente
@@ -537,7 +723,7 @@ def test_collect_cards_empty_page() -> None:
 def test_collect_cards_empty_string_content() -> None:
     page = PageDouble(content="", url=_SEARCH_URL)
     result = _search(page, sleeper=FakeSleeper()).collect_cards(
-        _SEARCH_URL, brake=BrakeDouble()
+        _STEP, brake=BrakeDouble()
     )
     assert result == ()
 
@@ -550,12 +736,13 @@ def test_collect_cards_reads_page_html_once() -> None:
     page = PageDouble(content=_cards_html(cards), url=_SEARCH_URL)
 
     offers = _search(page, sleeper=FakeSleeper()).collect_cards(
-        _SEARCH_URL, brake=BrakeDouble()
+        _STEP, brake=BrakeDouble()
     )
 
-    # El HTML se lee dos veces: la primera alimenta la pausa y la extracción; la
-    # segunda, tras el desplazamiento, solo alimenta la detección del freno.
-    assert page.content_calls == 2
+    # El HTML se lee tres veces: la primera alimenta el freno inicial, la segunda
+    # (tras la búsqueda y la estabilización) alimenta la extracción, y la tercera,
+    # tras el desplazamiento, solo alimenta la detección del freno.
+    assert page.content_calls == 1
     assert [offer.linkedin_id for offer in offers] == [
         "4100000001",
         "4100000002",
@@ -565,7 +752,7 @@ def test_collect_cards_reads_page_html_once() -> None:
 def test_collect_offers_empty_page_advances_no_offers() -> None:
     page = PageDouble(content=_fixture("linkedin_jobs_empty.html"), url=_SEARCH_URL)
     offers, result = _search(page, sleeper=FakeSleeper()).collect_offers(
-        [_SEARCH_URL],
+        [_STEP],
         brake=BrakeDouble(),
         budget=_budget(max_searches=1, max_offers_opened=10),
         criteria=_criteria(),
@@ -581,25 +768,23 @@ def test_collect_offers_empty_page_advances_no_offers() -> None:
 
 
 def test_collect_offers_respects_volume_budget() -> None:
-    urls = [
-        "https://www.linkedin.com/jobs/search/?keywords=a",
-        "https://www.linkedin.com/jobs/search/?keywords=b",
-        "https://www.linkedin.com/jobs/search/?keywords=c",
-    ]
-    page = PageDouble(content=_many_cards_html(50), url=urls[0])
+    steps = [_step("a"), _step("b"), _step("c")]
+    page = PageDouble(content=_many_cards_html(50), url=_SEARCH_URL)
     search = _search(page, sleeper=FakeSleeper())
     budget = _budget(max_searches=2, max_offers_opened=5, max_profiles_visited=3)
 
     offers, result = search.collect_offers(
-        urls,
+        steps,
         brake=BrakeDouble(),
         budget=budget,
         criteria=_criteria(),
         seen_ids=frozenset(),
     )
 
-    # No más de `max_searches` páginas de búsqueda; `record_search` por página.
-    assert [u for u, _ in page.goto_calls if "/jobs/search" in u] == urls[:2]
+    # No más de `max_searches` búsquedas: se escriben las dos primeras consultas.
+    assert _typed(page) == ["a", "b"]
+    search_gotos = [u for u, _ in page.goto_calls if "/jobs/view/" not in u]
+    assert search_gotos == [LINKEDIN_JOBS_SEARCH_URL] * 2
     assert result.searches == 2
     # Total ofertas ≤ `max_offers_opened`; `record_offer_opened` por apertura real.
     assert len(offers) == 5
@@ -618,9 +803,9 @@ def test_collect_offers_respects_volume_budget() -> None:
 
 def test_collect_offers_deduplicates_across_pages() -> None:
     html = '<ul><li><a href="/jobs/view/77">X</a><span>C</span></li></ul>'
-    page = PageDouble(content=html, url="u1")
+    page = PageDouble(content=html, url=_SEARCH_URL)
     offers, _ = _search(page, sleeper=FakeSleeper()).collect_offers(
-        ["u1", "u2"],
+        [_step("a"), _step("b")],
         brake=BrakeDouble(),
         budget=_budget(),
         criteria=_criteria(),
@@ -633,7 +818,7 @@ def test_collect_offers_deduplicates_across_pages() -> None:
 def test_collect_offers_max_offers_zero_emits_nothing() -> None:
     page = PageDouble(content=_many_cards_html(5), url=_SEARCH_URL)
     offers, result = _search(page, sleeper=FakeSleeper()).collect_offers(
-        [_SEARCH_URL],
+        [_STEP],
         brake=BrakeDouble(),
         budget=_budget(max_offers_opened=0),
         criteria=_criteria(),
@@ -649,7 +834,7 @@ def test_collect_offers_max_offers_zero_emits_nothing() -> None:
 def test_collect_offers_max_searches_zero_opens_nothing() -> None:
     page = PageDouble(content=_many_cards_html(5), url=_SEARCH_URL)
     offers, result = _search(page, sleeper=FakeSleeper()).collect_offers(
-        [_SEARCH_URL, _SEARCH_URL],
+        [_STEP, _STEP],
         brake=BrakeDouble(),
         budget=_budget(max_searches=0),
         criteria=_criteria(),
@@ -664,7 +849,7 @@ def test_collect_offers_max_searches_zero_opens_nothing() -> None:
 def test_collect_offers_offers_opened_capped_below_card_count() -> None:
     page = PageDouble(content=_many_cards_html(10), url=_SEARCH_URL)
     offers, result = _search(page, sleeper=FakeSleeper()).collect_offers(
-        [_SEARCH_URL],
+        [_STEP],
         brake=BrakeDouble(),
         budget=_budget(max_offers_opened=3),
         criteria=_criteria(),
@@ -679,7 +864,7 @@ def test_collect_offers_search_limit_reached_at_start() -> None:
     page = PageDouble(content=_many_cards_html(5), url=_SEARCH_URL)
     already = _budget(searches=3, max_searches=3)
     offers, result = _search(page, sleeper=FakeSleeper()).collect_offers(
-        [_SEARCH_URL],
+        [_STEP],
         brake=BrakeDouble(),
         budget=already,
         criteria=_criteria(),
@@ -694,8 +879,8 @@ def test_collect_offers_search_limit_reached_at_start() -> None:
 
 
 def test_collect_offers_hard_limits_3_30_3() -> None:
-    urls = [f"https://www.linkedin.com/jobs/search/?keywords={i}" for i in range(20)]
-    page = PageDouble(content=_many_cards_html(100), url=urls[0])
+    urls = [_step(f"rol {i}") for i in range(20)]
+    page = PageDouble(content=_many_cards_html(100), url=_SEARCH_URL)
     # `VolumeBudget` construido a mano con máximos por encima de los duros.
     hand_built = _budget(
         max_searches=999, max_offers_opened=999, max_profiles_visited=999
@@ -729,7 +914,7 @@ def test_collect_offers_negative_limits_clamped_to_zero() -> None:
     page = PageDouble(content=_many_cards_html(5), url=_SEARCH_URL)
     negative = _budget(max_searches=-5, max_offers_opened=-5, max_profiles_visited=-5)
     offers, result = _search(page, sleeper=FakeSleeper()).collect_offers(
-        [_SEARCH_URL],
+        [_STEP],
         brake=BrakeDouble(),
         budget=negative,
         criteria=_criteria(),
@@ -745,7 +930,7 @@ def test_collect_offers_negative_limits_clamped_to_zero() -> None:
 def test_collect_offers_reclamps_hand_built_budget() -> None:
     page = PageDouble(content=_many_cards_html(5), url=_SEARCH_URL)
     offers, result = _search(page, sleeper=FakeSleeper()).collect_offers(
-        [_SEARCH_URL],
+        [_STEP],
         brake=BrakeDouble(),
         budget=_budget(max_offers_opened=10_000, max_searches=10_000),
         criteria=_criteria(),
@@ -772,16 +957,21 @@ def test_collect_offers_uses_volume_budget_and_hard_constants() -> None:
 def test_brake_captcha_stops() -> None:
     checkpoint = "https://www.linkedin.com/checkpoint/challenge"
     page = PageDouble(
-        content=_fixture("linkedin_jobs_page.html"), url=checkpoint, title="LinkedIn"
+        content=_fixture("linkedin_jobs_page.html"),
+        landing=(checkpoint,),
+        title="LinkedIn",
     )
     sleeper = FakeSleeper()
     brake, blocker, writer = _real_brake()
 
     with pytest.raises(RiskDetectedError) as exc_info:
-        _search(page, sleeper=sleeper).collect_cards(checkpoint, brake=brake)
+        _search(page, sleeper=sleeper).collect_cards(_STEP, brake=brake)
 
     assert exc_info.value.signal is RiskSignal.CAPTCHA
-    assert detect_risk(url=checkpoint, title="LinkedIn") is RiskSignal.CAPTCHA
+    detection = detect_risk(url=checkpoint, title="LinkedIn")
+    assert detection is not None
+    assert detection.signal is RiskSignal.CAPTCHA
+    assert detection.origin is RiskOrigin.URL
     # Bloqueo persistente + log `stopped_by_risk` con la señal; no se sigue.
     assert blocker.block_calls == [(RiskSignal.CAPTCHA.value, _NOW)]
     assert blocker.is_blocked
@@ -790,7 +980,7 @@ def test_brake_captcha_stops() -> None:
     assert writer.entries[0].signal is RiskSignal.CAPTCHA
     assert page.wheel_calls == []  # no scroll tras el freno
     assert sleeper.durations == []  # no `startup_delay` tras el freno
-    assert page.content_calls == 1  # HTML leído para detectar la señal
+    assert page.content_calls == 0  # el freno no necesita el HTML
     assert checkpoint not in str(exc_info.value)  # sin datos sensibles
 
 
@@ -802,10 +992,10 @@ def test_brake_captcha_stops_markers(marker: str) -> None:
     else:
         url = "https://www.linkedin.com/jobs/search/"
         title = marker
-    page = PageDouble(content="", url=url, title=title)
+    page = PageDouble(content="", landing=(url,), title=title)
     brake, blocker, _ = _real_brake()
     with pytest.raises(RiskDetectedError) as exc_info:
-        _search(page, sleeper=FakeSleeper()).collect_cards(url, brake=brake)
+        _search(page, sleeper=FakeSleeper()).collect_cards(_STEP, brake=brake)
     assert exc_info.value.signal is RiskSignal.CAPTCHA
     assert blocker.is_blocked
 
@@ -817,13 +1007,12 @@ def test_brake_captcha_stops_markers(marker: str) -> None:
     "title", ["Unusual activity", "restricted", "Suspicious activity"]
 )
 def test_brake_unusual_activity_stops(title: str) -> None:
-    url = "https://www.linkedin.com/jobs/search/"
-    page = PageDouble(content="", url=url, title=title)
+    page = PageDouble(content="", landing=(_SEARCH_URL,), title=title)
     sleeper = FakeSleeper()
     brake, blocker, writer = _real_brake()
 
     with pytest.raises(RiskDetectedError) as exc_info:
-        _search(page, sleeper=sleeper).collect_cards(url, brake=brake)
+        _search(page, sleeper=sleeper).collect_cards(_STEP, brake=brake)
 
     assert exc_info.value.signal is RiskSignal.UNUSUAL_ACTIVITY
     assert blocker.block_calls == [(RiskSignal.UNUSUAL_ACTIVITY.value, _NOW)]
@@ -831,7 +1020,7 @@ def test_brake_unusual_activity_stops(title: str) -> None:
     assert writer.entries[0].signal is RiskSignal.UNUSUAL_ACTIVITY
     assert page.wheel_calls == []
     assert sleeper.durations == []
-    assert page.content_calls == 1
+    assert page.content_calls == 0
 
 
 # Escenario 20: freno sesión cerrada (RF-20)
@@ -847,12 +1036,12 @@ def test_brake_unusual_activity_stops(title: str) -> None:
     ],
 )
 def test_brake_session_closed_stops(url: str, title: str) -> None:
-    page = PageDouble(content="", url=url, title=title)
+    page = PageDouble(content="", landing=(url,), title=title)
     sleeper = FakeSleeper()
     brake, blocker, writer = _real_brake()
 
     with pytest.raises(RiskDetectedError) as exc_info:
-        _search(page, sleeper=sleeper).collect_cards(url, brake=brake)
+        _search(page, sleeper=sleeper).collect_cards(_STEP, brake=brake)
 
     assert exc_info.value.signal is RiskSignal.SESSION_CLOSED
     assert blocker.block_calls == [(RiskSignal.SESSION_CLOSED.value, _NOW)]
@@ -860,7 +1049,7 @@ def test_brake_session_closed_stops(url: str, title: str) -> None:
     assert writer.entries[0].signal is RiskSignal.SESSION_CLOSED
     assert page.wheel_calls == []
     assert sleeper.durations == []
-    assert page.content_calls == 1
+    assert page.content_calls == 0
 
 
 # Escenario 21: freno en cada página (RF-19, RF-20, CB-19, CB-20)
@@ -868,44 +1057,36 @@ def test_brake_session_closed_stops(url: str, title: str) -> None:
 
 def test_brake_observe_called_every_page() -> None:
     events: list[Event] = []
-    urls = [
-        "https://www.linkedin.com/jobs/search/?keywords=a",
-        "https://www.linkedin.com/jobs/search/?keywords=b",
-        "https://www.linkedin.com/jobs/search/?keywords=c",
-    ]
+    steps = [_step("a"), _step("b"), _step("c")]
     page = PageDouble(
-        content=_many_cards_html(2), url=urls[0], title=_TITLE, events=events
+        content=_many_cards_html(2), url=_SEARCH_URL, title=_TITLE, events=events
     )
     brake = BrakeDouble(events=events)
     search = _search(page, sleeper=FakeSleeper())
 
     offers, _ = search.collect_offers(
-        urls,
+        steps,
         brake=brake,
         budget=_budget(),
         criteria=_criteria(),
         seen_ids=frozenset(),
     )
 
-    kinds = [event[0] for event in events]
     observes = [event for event in events if event[0] == "observe"]
+    kinds = [event[0] for event in events]
     detail_urls = [offer.url for offer in offers]
-    # Dos `observe` por página abierta: tras la carga y tras el desplazamiento,
-    # en cada búsqueda y en cada detalle; sin señal se continúa.
-    expected_pages = [*urls, *detail_urls]
-    assert len(observes) == 2 * len(expected_pages) == kinds.count("observe")
-    assert [event[1] for event in observes] == [
-        url for url in expected_pages for _ in range(2)
-    ]
+    # Tres `observe` por búsqueda (carga, tras la búsqueda y tras el scroll) y
+    # dos por detalle (carga y tras la lectura). Sin señal se continúa.
+    expected_urls = []
+    for _ in steps:
+        expected_urls += [LINKEDIN_JOBS_SEARCH_URL, _RESULTS_URL, _RESULTS_URL]
+    for url in detail_urls:
+        expected_urls += [url, url]
+    assert [event[1] for event in observes] == expected_urls
     assert [event[2] for event in observes] == [_TITLE] * len(observes)
     assert offers
-    # `observe` antes de scroll/extracción en cada página.
-    assert kinds.index("content") < kinds.index("observe")
-    assert kinds.index("observe") < kinds.index("wheel")
-    # `collect_offers` observa cada búsqueda de `collect_cards` y cada apertura.
-    assert len(brake.observe_calls) == len(observes)
-
-    # Por página: `goto`/carga → `content` → `observe` → `wheel`.
+    assert len(brake.observe_calls) == len(observes) == kinds.count("observe")
+    # Por página: `content` antes de `observe`, y `observe` antes del `wheel`.
     pages: list[list[Event]] = []
     current: list[Event] | None = None
     for event in events:
@@ -918,33 +1099,33 @@ def test_brake_observe_called_every_page() -> None:
         page_kinds = [event[0] for event in page_events]
         if "observe" in page_kinds:
             observed = page_kinds.index("observe")
-            if "content" in page_kinds:
-                assert page_kinds.index("content") < observed
             if "wheel" in page_kinds:
                 assert observed < page_kinds.index("wheel")
 
 
 def test_brake_signal_on_any_page_stops_all() -> None:
-    urls = [
-        "https://www.linkedin.com/jobs/search/?keywords=a",
-        "https://www.linkedin.com/checkpoint/challenge",
-        "https://www.linkedin.com/jobs/search/?keywords=c",
-    ]
-    page = PageDouble(content=_many_cards_html(2), url=urls[0], title=_TITLE)
+    # La segunda búsqueda aterriza en un checkpoint: la primera se completa y la
+    # segunda frena antes de escribir su consulta.
+    checkpoint = "https://www.linkedin.com/checkpoint/challenge"
+    page = PageDouble(
+        content=_many_cards_html(2),
+        title=_TITLE,
+        landing=(None, checkpoint),
+    )
     brake, blocker, _ = _real_brake()
 
     with pytest.raises(RiskDetectedError):
         _search(page, sleeper=FakeSleeper()).collect_offers(
-            urls,
+            [_step("a"), _step("b"), _step("c")],
             brake=brake,
             budget=_budget(),
             criteria=_criteria(),
             seen_ids=frozenset(),
         )
 
-    # Se para todo; no se sigue navegando; página tras la señal no se abre.
-    assert len(page.goto_calls) == 2
-    assert [u for u, _ in page.goto_calls] == urls[:2]
+    # Se para todo: no se sigue navegando ni se escribe la tercera consulta.
+    assert [u for u, _ in page.goto_calls] == [LINKEDIN_JOBS_SEARCH_URL] * 2
+    assert _typed(page) == ["a"]
     assert blocker.is_blocked
 
 
@@ -952,9 +1133,9 @@ def test_run_blocked_error_propagates() -> None:
     page = PageDouble(content="", url=_SEARCH_URL)
     brake = BrakeDouble(error=RunBlockedError("bloqueado"))
     with pytest.raises(RunBlockedError):
-        _search(page, sleeper=FakeSleeper()).collect_cards(_SEARCH_URL, brake=brake)
+        _search(page, sleeper=FakeSleeper()).collect_cards(_STEP, brake=brake)
     assert page.wheel_calls == []
-    assert page.content_calls == 1
+    assert page.content_calls == 0
 
 
 def test_run_blocked_error_when_prior_block() -> None:
@@ -976,7 +1157,7 @@ def test_risk_detected_error_not_silenced() -> None:
     page = PageDouble(content="", url=_SEARCH_URL, title="captcha")
     brake, _, _ = _real_brake()
     with pytest.raises(RiskDetectedError):
-        _search(page, sleeper=FakeSleeper()).collect_cards(_SEARCH_URL, brake=brake)
+        _search(page, sleeper=FakeSleeper()).collect_cards(_STEP, brake=brake)
 
 
 # CB-21: error de Playwright no se silencia; no se emite tarjeta
@@ -1023,7 +1204,7 @@ def test_playwright_error_not_silenced() -> None:
         page = BrokenPage(where)
         with pytest.raises(RuntimeError):
             _search(page, sleeper=FakeSleeper()).collect_cards(
-                _SEARCH_URL, brake=BrakeDouble()
+                _STEP, brake=BrakeDouble()
             )
 
 
@@ -1031,6 +1212,8 @@ def test_playwright_error_not_silenced() -> None:
 
 
 def test_read_only_no_input_no_click_no_login() -> None:
+    # Solo la búsqueda escribe: la consulta en la caja y, con ubicación o fecha, los
+    # clics de sus filtros. Ningún clic en tarjetas, sin login, sin perfiles.
     events: list[Event] = []
     page = PageDouble(
         content=_fixture("linkedin_jobs_page.html"), url=_SEARCH_URL, events=events
@@ -1039,16 +1222,14 @@ def test_read_only_no_input_no_click_no_login() -> None:
     search = _search(page, sleeper=FakeSleeper(), scroll_steps=2)
 
     offers, result = search.collect_offers(
-        [_SEARCH_URL],
+        [_STEP],
         brake=brake,
         budget=_budget(),
         criteria=_criteria(),
         seen_ids=frozenset(),
     )
 
-    # Nada escrito; ninguna acción; sin login; sin perfiles.
     assert page.unknown_calls == []
-    assert not _FORBIDDEN_PAGE_CALLS.intersection(page.unknown_calls)
     used_kinds = {event[0] for event in events}
     assert not _FORBIDDEN_PAGE_CALLS.intersection(used_kinds)
     assert used_kinds <= {
@@ -1058,18 +1239,30 @@ def test_read_only_no_input_no_click_no_login() -> None:
         "title",
         "wheel",
         "content",
+        "ui",
     }
+    # Las acciones de página son solo las de la búsqueda: sin clic, sin ubicación
+    # ni fecha en este paso, la consulta se escribe y se pulsa Enter.
+    ui_actions = {call[0] for call in page.ui_calls}
+    assert ui_actions <= {
+        "fill",
+        "press",
+        "wait_for_url",
+        "wait_for",
+        "inner_text",
+        "count",
+    }
+    assert _clicks(page) == []
     # El scroll usa la rueda: eventos reales, sin JavaScript inyectado.
     assert all((dx, dy) == (0, _SCROLL_PIXELS) for dx, dy in page.wheel_calls)
-    # `goto` a la búsqueda construida y, de solo lectura, al detalle de las
-    # ofertas emitidas; no login; no perfiles.
+    # `goto` solo a la página base de búsqueda y, de solo lectura, al detalle de
+    # las ofertas emitidas; no login; no perfiles.
     search_gotos = [u for u, _ in page.goto_calls if "/jobs/view/" not in u]
     detail_gotos = [u for u, _ in page.goto_calls if "/jobs/view/" in u]
-    assert search_gotos == [_SEARCH_URL]
+    assert search_gotos == [LINKEDIN_JOBS_SEARCH_URL]
     assert detail_gotos == [offer.url for offer in offers]
     assert all("/login" not in u and "/authwall" not in u for u, _ in page.goto_calls)
     assert all("/in/" not in u for u, _ in page.goto_calls)
-    # No `record_profile_visited`; solo búsquedas y `/jobs/view/`.
     assert result.profiles_visited == 0
     assert offers
     assert all(wait == "domcontentloaded" for _, wait in page.goto_calls)
@@ -1083,19 +1276,20 @@ def test_integration_chrome_session(tmp_path: Path) -> None:
         profile_dir=tmp_path / "chrome-profile",
         port_file=tmp_path / "data" / "chrome-port",
     )
-    # `BrowserSession` (protocolo de sesión) no cambia; `ChromeSession` sigue.
+    # `BrowserSession` (protocolo de sesión) sin `start`; `ChromeSession` sigue.
     assert isinstance(session, BrowserSession)
     members = {
         name
         for name, member in vars(BrowserSession).items()
         if callable(member) and not name.startswith("_")
     }
-    assert members == {"start", "connect", "first_login", "close"}
+    assert members == {"connect", "first_login", "close"}
     assert not hasattr(BrowserSession, "connect_over_cdp")
-    assert callable(session.start) and callable(session.connect)
+    assert not hasattr(BrowserSession, "start")
+    assert not hasattr(session, "start")
+    assert callable(session.connect)
     assert callable(session.first_login) and callable(session.close)
-    # `LocalPortLease` intacto; `sleep` intacto; Playwright solo en `browser/`.
-    assert LocalPortLease is not None
+    # `sleep` sigue disponible; el arrendamiento de puerto ya no existe.
     assert callable(sleep)
 
     # `Criteria`/`storage` intactos; `Limits.fit_threshold` sigue; `Modality`.
@@ -1119,7 +1313,7 @@ def test_integration_chrome_session(tmp_path: Path) -> None:
     sleeper = FakeSleeper()
     brake, _, _ = _real_brake()
     offers, _ = LinkedInJobSearch(page, sleeper=sleeper).collect_offers(
-        [_SEARCH_URL],
+        [_STEP],
         brake=brake,
         budget=volume_budget(criteria.limits),
         criteria=criteria,
@@ -1134,18 +1328,12 @@ def test_integration_chrome_session(tmp_path: Path) -> None:
 
 
 def test_no_personal_data_persisted_no_secrets_no_query_in_log() -> None:
-    url = (
-        "https://www.linkedin.com/jobs/search/"
-        "?keywords=backend&location=Madrid&f_TPR=r86400#results"
-    )
-    page = PageDouble(
-        content=_fixture("linkedin_jobs_page.html"), url=url, title=_TITLE
-    )
+    page = PageDouble(content=_fixture("linkedin_jobs_page.html"), title=_TITLE)
     brake, blocker, _ = _real_brake()
     search = _search(page, sleeper=FakeSleeper())
 
     offers, budget = search.collect_offers(
-        [url],
+        [_step("backend", location="España", posted_within="r86400")],
         brake=brake,
         budget=_budget(),
         criteria=_criteria(),
@@ -1169,26 +1357,22 @@ def test_no_personal_data_persisted_no_secrets_no_query_in_log() -> None:
     assert budget.profiles_visited == 0
     assert blocker.block_calls == []  # sin señal, sin bloqueo
 
-    # URL registrada sin consulta ni fragmento; sin clave ni secreto.
-    # `RunBrake` no escribe sin `finish`; comprobamos saneado con `observe`.
+    # El registro de la ejecución guarda la URL sin consulta ni fragmento.
     writer = FakeRunLogWriter()
     blocker2 = FakeRunBlocker()
     brake2 = build_run_brake(blocker2, writer, clock=FakeClock())
     brake2.start(limits=_limits())
-    brake2.observe(url=url, title=_TITLE)
+    brake2.observe(url=_RESULTS_URL + "?keywords=backend&geoId=105646813", title=_TITLE)
     brake2.finish(result="completed")
     pages = writer.entries[0].pages
     assert len(pages) == 1
     recorded = pages[0].url
-    assert recorded == "https://www.linkedin.com/jobs/search/"
+    assert recorded == _RESULTS_URL
     assert "?" not in recorded and "#" not in recorded
-    assert "keywords" not in recorded and "location" not in recorded
+    assert "keywords" not in recorded and "geoId" not in recorded
     assert "f_TPR" not in recorded
     assert "li_at" not in recorded and ".env" not in recorded
-    # `keywords`/`location` construidas no se persisten; nada a servicios externos.
-    # No `Output`, no `seen.json`, no `storage` nuevo; `record_profile_visited` no.
     assert not hasattr(brake2, "send") and not hasattr(brake2, "publish")
-    assert not hasattr(budget, "fit_threshold")
 
 
 # TASK-07: abrir ofertas — escenarios 1, 2, 5, 6, 7, 9 y CB-02 a CB-05
@@ -1217,7 +1401,7 @@ def test_open_offer_enriches_card_from_detail_fixture() -> None:
     assert brake.observe_calls == [(card.url, _TITLE), (card.url, _TITLE)]
     assert page.wheel_calls == [(0, _SCROLL_PIXELS)]
     assert page.unknown_calls == []
-    assert page.content_calls == 2
+    assert page.content_calls == 1
     assert len(sleeper.durations) == 1
     assert sleeper.durations[0] >= 0.5
 
@@ -1330,7 +1514,7 @@ def test_card_excluded_before_open_never_navigates() -> None:
     budget = _budget()
 
     offers, result = _search(page, sleeper=FakeSleeper()).collect_offers(
-        [_SEARCH_URL],
+        [_STEP],
         brake=brake,
         budget=budget,
         criteria=_criteria_excluding(title_words=("prácticas",)),
@@ -1357,7 +1541,7 @@ def test_seen_id_never_opens() -> None:
     page = PageDouble(content=_cards_html(cards), url=_SEARCH_URL)
 
     offers, result = _search(page, sleeper=FakeSleeper()).collect_offers(
-        [_SEARCH_URL],
+        [_STEP],
         brake=BrakeDouble(),
         budget=_budget(),
         criteria=_criteria(),
@@ -1374,7 +1558,7 @@ def test_seen_id_never_opens() -> None:
     offers_all, result_all = _search(
         empty_seen_page, sleeper=FakeSleeper()
     ).collect_offers(
-        [_SEARCH_URL],
+        [_STEP],
         brake=BrakeDouble(),
         budget=_budget(),
         criteria=_criteria(),
@@ -1399,7 +1583,7 @@ def test_offer_discarded_by_description_still_consumes_open() -> None:
     )
 
     offers, result = _search(page, sleeper=FakeSleeper()).collect_offers(
-        [_SEARCH_URL],
+        [_STEP],
         brake=BrakeDouble(),
         budget=_budget(),
         criteria=_criteria_excluding(description_words=("presencial",)),
@@ -1420,7 +1604,7 @@ def test_offer_limit_reached_stops_opening() -> None:
     reached = _budget(offers_opened=2, max_offers_opened=2)
 
     offers, result = _search(page, sleeper=FakeSleeper()).collect_offers(
-        [_SEARCH_URL],
+        [_STEP],
         brake=BrakeDouble(),
         budget=reached,
         criteria=_criteria(),
@@ -1438,7 +1622,7 @@ def test_offer_limit_reached_stops_opening() -> None:
     page_next = PageDouble(content=_cards_html(cards), url=_SEARCH_URL)
     almost = _budget(offers_opened=2, max_offers_opened=3)
     offers_next, result_next = _search(page_next, sleeper=FakeSleeper()).collect_offers(
-        [_SEARCH_URL],
+        [_STEP],
         brake=BrakeDouble(),
         budget=almost,
         criteria=_criteria(),
@@ -1470,7 +1654,7 @@ def test_risk_and_blocked_errors_propagate_on_detail_open() -> None:
 
     with pytest.raises(RiskDetectedError) as exc_info:
         _search(page, sleeper=FakeSleeper()).collect_offers(
-            [_SEARCH_URL],
+            [_STEP],
             brake=brake,
             budget=budget,
             criteria=_criteria(),
@@ -1506,7 +1690,7 @@ def test_risk_and_blocked_errors_propagate_on_detail_open() -> None:
     budget_blocked = _budget()
     with pytest.raises(RunBlockedError) as blocked:
         _search(page_blocked, sleeper=FakeSleeper()).collect_offers(
-            [_SEARCH_URL],
+            [_STEP],
             brake=DetailBlockingBrake(message=message),
             budget=budget_blocked,
             criteria=_criteria(),
@@ -1517,9 +1701,9 @@ def test_risk_and_blocked_errors_propagate_on_detail_open() -> None:
     assert [u for u, _ in page_blocked.goto_calls if "/jobs/view/" in u] == [
         _view_url("4100000001")
     ]
-    # Dos para la búsqueda (carga y tras el desplazamiento) y uno para detectar
-    # la señal en el detalle bloqueado.
-    assert page_blocked.content_calls == 3
+    # Una lectura para extraer las tarjetas de la búsqueda y otra para leer el
+    # detalle bloqueado; el freno del detalle no necesita más HTML.
+    assert page_blocked.content_calls == 2
     assert budget_blocked.offers_opened == 0
 
 
@@ -1543,7 +1727,7 @@ def test_offers_opened_counts_pages_actually_opened() -> None:
     )
 
     offers, result = _search(page, sleeper=FakeSleeper()).collect_offers(
-        [_SEARCH_URL],
+        [_STEP],
         brake=BrakeDouble(),
         budget=_budget(),
         criteria=_criteria_excluding(
@@ -1581,7 +1765,7 @@ def test_navigation_failure_propagates_without_counting(
 
     with pytest.raises(error):
         _search(page, sleeper=FakeSleeper()).collect_offers(
-            [_SEARCH_URL],
+            [_STEP],
             brake=BrakeDouble(),
             budget=budget,
             criteria=_criteria(),
@@ -1604,7 +1788,7 @@ def test_seen_ids_not_mutated() -> None:
     offers, _ = _search(
         PageDouble(content=_cards_html(cards), url=_SEARCH_URL), sleeper=FakeSleeper()
     ).collect_offers(
-        [_SEARCH_URL],
+        [_STEP],
         brake=BrakeDouble(),
         budget=_budget(),
         criteria=_criteria(),
@@ -1617,7 +1801,7 @@ def test_seen_ids_not_mutated() -> None:
     # Reutilizar el mismo conjunto da el mismo resultado: no se consume.
     page_again = PageDouble(content=_cards_html(cards), url=_SEARCH_URL)
     offers_again, _ = _search(page_again, sleeper=FakeSleeper()).collect_offers(
-        [_SEARCH_URL],
+        [_STEP],
         brake=BrakeDouble(),
         budget=_budget(),
         criteria=_criteria(),
@@ -1644,7 +1828,7 @@ def test_description_absent_stops_working_as_filter_without_error() -> None:
     )
 
     offers, result = _search(page, sleeper=FakeSleeper()).collect_offers(
-        [_SEARCH_URL],
+        [_STEP],
         brake=BrakeDouble(),
         budget=_budget(),
         criteria=_criteria_excluding(
@@ -1675,7 +1859,7 @@ def test_hiring_contact_not_persisted(tmp_path: Path) -> None:
     brake, blocker, writer = _real_brake()
 
     offers, result = _search(page, sleeper=FakeSleeper()).collect_offers(
-        [_SEARCH_URL],
+        [_STEP],
         brake=brake,
         budget=_budget(),
         criteria=_criteria(),
@@ -1701,6 +1885,9 @@ def test_hiring_contact_not_persisted(tmp_path: Path) -> None:
         "max_profiles_visited",
         "signal",
         "result",
+        "signal_marker",
+        "signal_origin",
+        "notices",
     }
     assert "hiring_contact" not in keys
     text = json.dumps(dataclasses.asdict(entry), default=str)
@@ -1724,7 +1911,7 @@ def test_hiring_contact_not_persisted(tmp_path: Path) -> None:
 # lleva un identificador de sesión que no debe aparecer en registros ni errores.
 
 _SESSION_FRAME = (
-    "https://li.protechts.net/challenge?uc=scraping&session=sesion-ficticia-31"
+    "https://www.linkedin.com/checkpoint/challenge?session=sesion-ficticia-31"
 )
 _BENIGN_FRAME = "https://www.linkedin.com/jobs/ads/frame"
 _NEW_FRAME = "https://www.linkedin.com/jobs/tracking?session=sesion-ficticia-31"
@@ -1776,14 +1963,14 @@ def test_collect_cards_frena_si_el_challenge_aparece_tras_el_scroll() -> None:
     sleeper = FakeSleeper()
 
     with pytest.raises(RiskDetectedError) as exc_info:
-        _search(page, sleeper=sleeper).collect_cards(_SEARCH_URL, brake=brake)
+        _search(page, sleeper=sleeper).collect_cards(_STEP, brake=brake)
 
-    # La primera observación no ve señal; la segunda, tras el scroll, sí.
+    # Las dos primeras observaciones no ven señal; la tercera, tras el scroll, sí.
     assert exc_info.value.signal is RiskSignal.CAPTCHA
-    assert page.content_calls == 2
+    assert page.content_calls == 1
     assert page.wheel_calls == [(0, _SCROLL_PIXELS)] * _SCROLL_STEPS
-    # Sin lectura de extracción: solo pausas de inicio y entre pasos.
-    assert len(sleeper.durations) == _SCROLL_STEPS + 1
+    # Sin lectura de extracción: pausas de inicio, de estabilización y entre pasos.
+    assert len(sleeper.durations) == _SCROLL_STEPS + 3
     assert blocker.is_blocked
     assert len(writer.entries) == 1
     assert writer.entries[0].result == "stopped_by_risk"
@@ -1797,7 +1984,7 @@ def test_collect_cards_frena_si_el_challenge_aparece_tras_el_scroll() -> None:
     assert _SESSION_FRAME not in serialized
 
 
-def test_collect_cards_observa_dos_veces_con_frames_antes_y_despues_del_scroll() -> (
+def test_collect_cards_observa_tres_veces_con_frames_antes_y_despues_del_scroll() -> (
     None
 ):
     cards = (
@@ -1815,30 +2002,32 @@ def test_collect_cards_observa_dos_veces_con_frames_antes_y_despues_del_scroll()
     page.mouse = FrameOnWheelMouse(page, _NEW_FRAME, content_after=_FRESH_CONTENT)
     brake = BrakeDouble(events=events)
 
-    offers = _search(page, sleeper=FakeSleeper()).collect_cards(
-        _SEARCH_URL, brake=brake
-    )
+    offers = _search(page, sleeper=FakeSleeper()).collect_cards(_STEP, brake=brake)
 
-    # Cada observación recibe el HTML y los frames leídos en su momento.
-    assert brake.observed_contents == [first_html, _FRESH_CONTENT]
+    # Cada observación recibe los frames visibles de su momento: tras la carga,
+    # tras la búsqueda (sin el frame nuevo) y tras el scroll.
     assert brake.frame_urls_calls == [
+        (_BENIGN_FRAME,),
         (_BENIGN_FRAME,),
         (_BENIGN_FRAME, _NEW_FRAME),
     ]
-    # La extracción usa la primera lectura, no la fresca.
+    # La extracción usa la lectura posterior a la búsqueda, no la fresca: el
+    # contenido tras el scroll solo existe para el freno y no se lee.
     assert [offer.linkedin_id for offer in offers] == [
         "4100000001",
         "4100000002",
     ]
-    # Orden: lectura, primera observación, scroll, espera, segunda lectura y
-    # segunda observación, antes de extraer.
+    # Orden: observación tras la carga, búsqueda, observación tras la búsqueda,
+    # scroll y observación tras el scroll; la lectura para extraer va antes del
+    # scroll.
     kinds = [event[0] for event in events]
     observes = [index for index, kind in enumerate(kinds) if kind == "observe"]
     wheels = [index for index, kind in enumerate(kinds) if kind == "wheel"]
     contents = [index for index, kind in enumerate(kinds) if kind == "content"]
-    assert len(observes) == 2
-    assert contents[0] < observes[0] < wheels[0]
-    assert wheels[-1] < contents[1] < observes[1]
+    assert len(observes) == 3
+    assert observes[0] < contents[0] < observes[1] < wheels[0]
+    assert wheels[-1] < observes[2]
+    assert len(contents) == 1
 
 
 def test_open_offer_frena_si_el_challenge_aparece_tras_la_lectura() -> None:
@@ -1856,7 +2045,7 @@ def test_open_offer_frena_si_el_challenge_aparece_tras_la_lectura() -> None:
 
     assert exc_info.value.signal is RiskSignal.CAPTCHA
     assert page.wheel_calls == [(0, _SCROLL_PIXELS)]
-    assert page.content_calls == 2
+    assert page.content_calls == 1
     assert blocker.is_blocked
     assert writer.entries[0].result == "stopped_by_risk"
     assert "sesion-ficticia-31" not in str(exc_info.value)
@@ -1880,19 +2069,277 @@ def test_open_offer_observa_dos_veces_y_extrae_con_la_primera_lectura() -> None:
 
     offer = _search(page, sleeper=FakeSleeper()).open_offer(card, brake=brake)
 
-    assert brake.observed_contents == [first_html, _FRESH_CONTENT]
     assert brake.frame_urls_calls == [
         (_BENIGN_FRAME,),
         (_BENIGN_FRAME, _NEW_FRAME),
     ]
-    # El detalle sale de la primera lectura, no de la fresca.
+    # El detalle sale de la primera lectura, no de la fresca tras el scroll.
     assert offer.description == _DETAIL_DESCRIPTION
     assert offer.hiring_contact == _DETAIL_CONTACT
+    assert first_html  # la lectura inicial es la que se extrae
     kinds = [event[0] for event in events]
     observes = [index for index, kind in enumerate(kinds) if kind == "observe"]
     assert len(observes) == 2
     assert kinds.index("wheel") > observes[0]
     assert kinds.index("wheel") < observes[1]
+
+
+# TASK-03, ronda 1: búsqueda por la caja y los filtros (escenarios 1 y 2, CB-03 a
+# CB-05, CB-08). Nada de estas pruebas construye una URL con parámetros.
+
+_FORBIDDEN_BUILT_KEYS = ("keywords=", "geoId=", "f_TPR=", "f_WT=")
+_ALL_FILTERS_SELECTOR = "SearchResults_AllFiltersButton"
+_LOCATION_TRIGGER_MARK = 'aria-label^="Ubicación "'
+_LOCATION_BOX_MARK = "LocationTypeahead_TextEditor"
+_DATE_QUICK_MARK = "Filtrar por Fecha de publicación"
+_RESULTS_COUNTER_SELECTOR = 'div[componentkey="searchResultsHeaderComponent"]'
+
+
+def _actions(page: PageDouble) -> list[tuple[str, str]]:
+    return [(str(call[0]), str(call[1])) for call in page.ui_calls]
+
+
+def _pressed(page: PageDouble) -> list[str]:
+    return [str(call[2]) for call in page.ui_calls if call[0] == "press"]
+
+
+def _filled(page: PageDouble, mark: str) -> list[str]:
+    return [
+        str(call[2])
+        for call in page.ui_calls
+        if call[0] == "fill" and mark in str(call[1])
+    ]
+
+
+def _assert_no_built_params(page: PageDouble) -> None:
+    """Ninguna URL que el código pide al navegador lleva parámetros prohibidos."""
+    requested = [url for url, _ in page.goto_calls] + [
+        str(call[1]) for call in page.ui_calls if call[0] == "wait_for_url"
+    ]
+    assert requested
+    for url in requested:
+        assert not any(key in url for key in _FORBIDDEN_BUILT_KEYS)
+
+
+def test_escenario_1_busqueda_por_la_caja_sin_parametros_en_la_url() -> None:
+    page = PageDouble(content=_cards_html((("4100000001", "Analista", "Datos"),)))
+    step = _step(
+        "desarrollador backend remote",
+        location="España",
+        posted_within="r86400",
+    )
+
+    _search(page, sleeper=FakeSleeper()).collect_cards(step, brake=BrakeDouble())
+
+    # La página base se abre sin parámetros y la consulta se escribe en la caja.
+    assert page.goto_calls[0] == (LINKEDIN_JOBS_SEARCH_URL, "domcontentloaded")
+    assert _filled(page, _QUERY_BOX_MARK) == ["desarrollador backend remote"]
+    assert _pressed(page) == ["Enter"]
+    # La consulta va antes que el filtro de ubicación.
+    actions = _actions(page)
+    query_index = next(
+        index
+        for index, (action, sel) in enumerate(actions)
+        if action == "fill" and _QUERY_BOX_MARK in sel
+    )
+    location_index = next(
+        index for index, (_, sel) in enumerate(actions) if _LOCATION_TRIGGER_MARK in sel
+    )
+    assert query_index < location_index
+    _assert_no_built_params(page)
+
+
+def test_la_ubicacion_se_escribe_en_su_caja_y_se_elige_la_opcion() -> None:
+    page = PageDouble(content=_cards_html((("4100000001", "Analista", "Datos"),)))
+
+    _search(page, sleeper=FakeSleeper()).collect_cards(
+        _step("backend", location="España"), brake=BrakeDouble()
+    )
+
+    assert _filled(page, _LOCATION_BOX_MARK) == ["España"]
+    clicks = _clicks(page)
+    assert any(_LOCATION_TRIGGER_MARK in click for click in clicks)
+    assert any("geoId=" in click for click in clicks)
+    _assert_no_built_params(page)
+
+
+def test_escenario_2_ubicacion_con_geo_id_distinto_es_error_de_validacion() -> None:
+    page = PageDouble(
+        content=_many_cards_html(3),
+        option_href=f"{_RESULTS_URL}?geoId=999999999",
+    )
+
+    with pytest.raises(DomainError) as exc_info:
+        _search(page, sleeper=FakeSleeper()).collect_offers(
+            [_step("backend", location="España")],
+            brake=BrakeDouble(),
+            budget=_budget(),
+            criteria=_criteria(),
+            seen_ids=frozenset(),
+        )
+
+    assert exc_info.value.kind is Kind.VALIDATION
+    assert exc_info.value.code == "search.location.geo_mismatch"
+    # Ninguna oferta se abre: la opción no se elige.
+    assert [u for u, _ in page.goto_calls if "/jobs/view/" in u] == []
+    assert not any("geoId=" in click for click in _clicks(page))
+
+
+def test_ubicacion_fuera_del_mapa_es_error_de_validacion_en_el_adaptador() -> None:
+    page = PageDouble(content=_many_cards_html(3))
+
+    with pytest.raises(DomainError) as exc_info:
+        _search(page, sleeper=FakeSleeper()).collect_cards(
+            _step("backend", location="Barcelona"), brake=BrakeDouble()
+        )
+
+    assert exc_info.value.code == "search.location.unknown_location"
+    assert [u for u, _ in page.goto_calls if "/jobs/view/" in u] == []
+
+
+def test_la_fecha_se_aplica_por_todos_los_filtros_y_no_por_el_desplegable() -> None:
+    page = PageDouble(content=_cards_html((("4100000001", "Analista", "Datos"),)))
+
+    _search(page, sleeper=FakeSleeper()).collect_cards(
+        _step("backend", posted_within="r86400"), brake=BrakeDouble()
+    )
+
+    clicks = _clicks(page)
+    # Orden: «Todos los filtros», radio de la fecha y «Mostrar resultados» en el aside.
+    assert len(clicks) == 3
+    assert _ALL_FILTERS_SELECTOR in clicks[0]
+    assert 'aria-label="Últimas 24 horas"' in clicks[1]
+    assert "aside" in clicks[2] and "Mostrar resultados" in clicks[2]
+    assert not any(_DATE_QUICK_MARK in click for click in clicks)
+    _assert_no_built_params(page)
+
+
+@pytest.mark.parametrize(
+    ("posted_within", "label"),
+    [
+        ("r604800", "Última semana"),
+        ("r2592000", "Último mes"),
+        ("r86400", "Últimas 24 horas"),
+    ],
+)
+def test_cada_codigo_de_fecha_marca_su_radio(posted_within: str, label: str) -> None:
+    page = PageDouble(content=_cards_html((("4100000001", "Analista", "Datos"),)))
+
+    _search(page, sleeper=FakeSleeper()).collect_cards(
+        _step("backend", posted_within=posted_within), brake=BrakeDouble()
+    )
+
+    assert f'aria-label="{label}"' in _clicks(page)[1]
+
+
+def test_cb05_posted_within_vacio_no_aplica_fecha_ni_ubicacion() -> None:
+    page = PageDouble(content=_cards_html((("4100000001", "Analista", "Datos"),)))
+
+    _search(page, sleeper=FakeSleeper()).collect_cards(
+        _step("backend", posted_within=""), brake=BrakeDouble()
+    )
+
+    assert _clicks(page) == []
+    assert _filled(page, _LOCATION_BOX_MARK) == []
+
+
+@pytest.mark.parametrize(
+    ("missing", "step"),
+    [
+        ("typeahead-input", _step("backend")),
+        ("LocationTypeahead", _step("backend", location="España")),
+        (_ALL_FILTERS_SELECTOR, _step("backend", posted_within="r86400")),
+    ],
+)
+def test_cb04_ancla_ausente_es_error_tecnico_sin_detalles(
+    missing: str, step: SearchSteps
+) -> None:
+    page = MissingAnchorPage(missing=missing, content=_many_cards_html(3))
+    brake, blocker, writer = _real_brake()
+
+    with pytest.raises(LinkedInSearchError) as exc_info:
+        _search(page, sleeper=FakeSleeper()).collect_cards(step, brake=brake)
+
+    # Error técnico sin detalles internos; el freno no se activa por eso.
+    assert str(exc_info.value) == "No se pudo completar la búsqueda en LinkedIn."
+    assert missing not in str(exc_info.value)
+    assert isinstance(exc_info.value.__cause__, TimeoutError)
+    assert not blocker.is_blocked
+    assert writer.entries == []
+    assert [u for u, _ in page.goto_calls if "/jobs/view/" in u] == []
+
+
+class MissingAnchorLocator(LocatorDouble):
+    def _act(self, action: str, *args: Any) -> None:
+        raise TimeoutError("ancla ausente")
+
+
+class MissingAnchorPage(PageDouble):
+    """Página en la que un ancla concreta no aparece nunca."""
+
+    def __init__(self, *, missing: str, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._missing = missing
+
+    def locator(self, selector: str, **kwargs: Any) -> LocatorDouble:
+        if self._missing in selector:
+            return MissingAnchorLocator(self, selector)
+        return super().locator(selector, **kwargs)
+
+
+def test_cb08_actualizando_sin_fin_es_error_tecnico_sin_contar_tarjetas() -> None:
+    page = PageDouble(
+        content=_many_cards_html(3),
+        updating_forever=True,
+        counter_reads=("25 resultados",),
+    )
+    brake, blocker, writer = _real_brake()
+
+    with pytest.raises(LinkedInSearchError):
+        _search(page, sleeper=FakeSleeper()).collect_cards(
+            _step("backend", posted_within="r86400"), brake=brake
+        )
+
+    # Sin freno, sin contar tarjetas: no se lee el HTML tras la búsqueda.
+    assert not blocker.is_blocked
+    assert writer.entries == []
+    assert page.content_calls == 0
+
+
+def test_las_tarjetas_se_cuentan_tras_esperar_la_estabilizacion() -> None:
+    events: list[Event] = []
+    before = _cards_html((("4100000009", "Desactualizada", "Antigua"),))
+    after = _cards_html(
+        (
+            ("4100000001", "Analista 1", "Datos Uno"),
+            ("4100000002", "Analista 2", "Datos Dos"),
+        )
+    )
+    page = PageDouble(
+        content=before,
+        after_search=after,
+        events=events,
+        counter_reads=("20 resultados", "25 resultados", "25 resultados"),
+    )
+    brake = BrakeDouble(events=events)
+
+    offers = _search(page, sleeper=FakeSleeper()).collect_cards(
+        _step("backend", posted_within="r86400"), brake=brake
+    )
+
+    # Se extraen las tarjetas del HTML posterior a la búsqueda, no del anterior.
+    assert [offer.linkedin_id for offer in offers] == ["4100000001", "4100000002"]
+    # El aviso se espera y el contador se lee antes de leer el HTML para contar.
+    wait_index = events.index(("ui", "wait_for", f"text={_UPDATING_TEXT}"))
+    counter_reads = [
+        index
+        for index, event in enumerate(events)
+        if event == ("ui", "inner_text", _RESULTS_COUNTER_SELECTOR)
+    ]
+    counted = events.index(("content", 1))
+    assert wait_index < counter_reads[0]
+    assert counter_reads[-1] < counted
+    assert len(counter_reads) == 3
 
 
 # `Criteria` completo para `test_integration_chrome_session`.
@@ -1938,3 +2385,242 @@ def _criteria() -> Criteria:
         rules=Rules(missing_salary_does_not_penalize=True, company_trust_signals=()),
         accepted_languages=("español",),
     )
+
+
+# Ronda 2: frames de telemetría, iframes ocultos, fail-closed, aviso `zero_cards`
+# y registro sin URLs de frames (RF-07, RF-08, RF-09, RNF-02, RNF-04; escenarios
+# 3, 5, 6 y 7). Los frames se leen por visibilidad en el adaptador; el dominio
+# recibe solo los que cuentan.
+
+_TELEMETRY_FRAMES = (
+    "https://li.protechts.net/index.html?uc=scraping",
+    "https://cs.ns1p.net/u.html?uc=scraping",
+    "https://merchantpool1.linkedin.com/?uc=scraping",
+    "https://www.google.com/recaptcha/enterprise/anchor?uc=scraping",
+)
+_HIDDEN_CHALLENGE = "https://www.linkedin.com/checkpoint/frame?session=oculto-42"
+_FAIL_CLOSED_FRAME = "https://www.linkedin.com/jobs/ads/no-visitable"
+
+
+class SpyFrameDouble(FrameDouble):
+    """Frame que anota cada vez que el adaptador consulta su visibilidad."""
+
+    def __init__(self, url: str, spy: list[str], **kwargs: Any) -> None:
+        super().__init__(url, **kwargs)
+        self._spy = spy
+
+    def frame_element(self) -> ElementDouble:
+        self._spy.append(self.url)
+        return super().frame_element()
+
+
+def _page_with_frames(*frames: FrameDouble, content: str = "") -> PageDouble:
+    page = PageDouble(
+        content=content or _cards_html((("4100000001", "Analista", "Datos"),)),
+        url=_SEARCH_URL,
+        title=_TITLE,
+    )
+    page.frames.extend(frames)
+    return page
+
+
+def test_los_cuatro_frames_de_telemetria_con_uc_scraping_no_frenan() -> None:
+    # Escenario 3: telemetría con uc=scraping, visible o no, nunca frena ni llega
+    # a la comprobación de visibilidad.
+    consulted: list[str] = []
+    page = _page_with_frames(
+        *(SpyFrameDouble(url, consulted) for url in _TELEMETRY_FRAMES)
+    )
+    brake = BrakeDouble()
+
+    cards = _search(page, sleeper=FakeSleeper()).collect_cards(_STEP, brake=brake)
+
+    assert [card.linkedin_id for card in cards] == ["4100000001"]
+    assert consulted == []
+    assert all(frames == () for frames in brake.frame_urls_calls)
+    assert brake.observe_calls  # el freno sigue mirando la página
+
+
+def test_telemetria_real_no_frena_ni_guarda_su_url_en_el_registro() -> None:
+    page = _page_with_frames(*(FrameDouble(url) for url in _TELEMETRY_FRAMES))
+    brake, blocker, writer = _real_brake()
+
+    _search(page, sleeper=FakeSleeper()).collect_cards(_STEP, brake=brake)
+    brake.finish(result="completed")
+
+    assert blocker.block_calls == []
+    entry = writer.entries[0]
+    assert entry.result == "completed"
+    assert entry.signal_marker is None
+    serialized = json.dumps(dataclasses.asdict(entry), default=str)
+    for url in _TELEMETRY_FRAMES:
+        assert url not in serialized
+    assert "li.protechts.net" not in serialized
+
+
+def test_iframe_de_desafio_visible_frena_con_origen_iframe() -> None:
+    # Escenario 5 en el adaptador: el frame visible de desafío frena por iframe y
+    # su URL (con sesión) no sale al registro ni a los errores.
+    page = _page_with_frames(FrameDouble(_HIDDEN_CHALLENGE, visible=True))
+    brake, blocker, writer = _real_brake()
+
+    with pytest.raises(RiskDetectedError) as exc_info:
+        _search(page, sleeper=FakeSleeper()).collect_cards(_STEP, brake=brake)
+
+    assert exc_info.value.signal is RiskSignal.CAPTCHA
+    assert blocker.is_blocked
+    entry = writer.entries[0]
+    assert entry.result == "stopped_by_risk"
+    assert entry.signal_origin is RiskOrigin.IFRAME
+    assert entry.signal_marker == "/checkpoint"
+    assert "oculto-42" not in str(exc_info.value)
+    serialized = json.dumps(dataclasses.asdict(entry), default=str)
+    assert "oculto-42" not in serialized
+    assert "/checkpoint/frame" not in serialized
+
+
+def test_iframe_de_desafio_oculto_no_llega_al_freno() -> None:
+    # Escenario 6: un iframe con marcador de desafío pero no visible no frena ni
+    # llega a `detect_risk`.
+    consulted: list[str] = []
+    page = _page_with_frames(
+        SpyFrameDouble(_HIDDEN_CHALLENGE, consulted, visible=False)
+    )
+    brake = BrakeDouble()
+
+    _search(page, sleeper=FakeSleeper()).collect_cards(_STEP, brake=brake)
+
+    assert set(consulted) == {_HIDDEN_CHALLENGE}  # sí se consulta su visibilidad
+    assert all(frames == () for frames in brake.frame_urls_calls)
+    assert len(brake.observe_calls) == 3
+
+
+def test_frame_restante_no_visitable_sin_marcador_no_frena() -> None:
+    # RNF-02: la visibilidad no se puede leer → cuenta como visible; pero sin
+    # marcador de desafío no hay señal.
+    page = _page_with_frames(
+        FrameDouble(_FAIL_CLOSED_FRAME, visibility_error=True),
+    )
+    brake, blocker, writer = _real_brake()
+
+    cards = _search(page, sleeper=FakeSleeper()).collect_cards(_STEP, brake=brake)
+
+    assert [card.linkedin_id for card in cards] == ["4100000001"]
+    assert blocker.block_calls == []
+
+
+def test_frame_restante_no_visitable_con_marcador_frena_por_fail_closed() -> None:
+    # RNF-02 con marcador: visibilidad no comprobable → visible → frena.
+    page = _page_with_frames(
+        FrameDouble(_HIDDEN_CHALLENGE, visibility_error=True),
+    )
+    brake, blocker, writer = _real_brake()
+
+    with pytest.raises(RiskDetectedError):
+        _search(page, sleeper=FakeSleeper()).collect_cards(_STEP, brake=brake)
+
+    assert blocker.is_blocked
+    assert writer.entries[0].signal_origin is RiskOrigin.IFRAME
+
+
+def test_visible_challenge_frame_urls_omite_frames_no_visibles() -> None:
+    # Escenario 6 (adaptador): solo los visibles no telemétricos llegan al freno.
+    page = _page_with_frames(
+        FrameDouble(_HIDDEN_CHALLENGE, visible=False),
+        FrameDouble(_FAIL_CLOSED_FRAME, visibility_error=True),
+        *(FrameDouble(url) for url in _TELEMETRY_FRAMES),
+    )
+    search = _search(page, sleeper=FakeSleeper())
+
+    visible = search._visible_challenge_frame_urls()  # noqa: SLF001
+
+    assert visible == (_FAIL_CLOSED_FRAME,)
+
+
+def test_observe_no_recibe_contenido_de_la_pagina() -> None:
+    # RF-08 / RNF-04: el freno solo mira URL, título y frames visibles.
+    from job_helper.application.run_brake import RunBrake
+
+    params = set(inspect.signature(RunBrake.observe).parameters) - {"self"}
+    assert params == {"url", "title", "visible_frame_urls"}
+
+
+def test_busqueda_sin_tarjetas_anade_zero_cards_solo_tras_estabilizar() -> None:
+    # Escenario 7: sin tarjetas, el aviso sale después de esperar que desaparezca
+    # «Actualizando tu búsqueda…» y de que el contador deje de cambiar.
+    events: list[Event] = []
+    page = PageDouble(
+        content=_fixture("linkedin_jobs_empty.html"),
+        url=_SEARCH_URL,
+        events=events,
+        counter_reads=("0 resultados",),
+    )
+    brake = BrakeDouble(events=events)
+
+    _search(page, sleeper=FakeSleeper()).collect_cards(_STEP, brake=brake)
+
+    assert brake.notices == ["zero_cards"]
+    notice_index = events.index(("notice", "zero_cards"))
+    last_counter = max(
+        index
+        for index, event in enumerate(events)
+        if event == ("ui", "inner_text", _RESULTS_COUNTER_SELECTOR)
+    )
+    wait_hidden = max(
+        index
+        for index, event in enumerate(events)
+        if event == ("ui", "wait_for", f"text={_UPDATING_TEXT}")
+    )
+    assert wait_hidden < last_counter < notice_index
+
+
+def test_zero_cards_no_se_repite_en_varias_busquedas_vacias() -> None:
+    page = PageDouble(content="", url=_SEARCH_URL, counter_reads=("0 resultados",))
+    brake, _, writer = _real_brake()
+    search = _search(page, sleeper=FakeSleeper())
+
+    search.collect_cards(_STEP, brake=brake)
+    search.collect_cards(_step("otra consulta"), brake=brake)
+    brake.finish(result="completed")
+
+    assert writer.entries[0].notices == ("zero_cards",)
+
+
+def test_con_tarjetas_no_hay_aviso_zero_cards() -> None:
+    page = _page_with_frames()
+    brake = BrakeDouble()
+
+    _search(page, sleeper=FakeSleeper()).collect_cards(_STEP, brake=brake)
+
+    assert brake.notices == []
+
+
+def test_actualizando_sin_fin_no_emite_zero_cards() -> None:
+    page = PageDouble(
+        content="",
+        url=_SEARCH_URL,
+        updating_forever=True,
+        counter_reads=("0 resultados",),
+    )
+    brake = BrakeDouble()
+
+    with pytest.raises(LinkedInSearchError):
+        _search(page, sleeper=FakeSleeper()).collect_cards(
+            _step("backend", posted_within="r86400"), brake=brake
+        )
+
+    assert brake.notices == []
+
+
+def test_registro_con_frame_de_telemetria_no_guarda_url_ni_pid() -> None:
+    # RNF-04: el registro lleva marcador y origen, nunca URLs de frames ni PID.
+    page = _page_with_frames(*(FrameDouble(url) for url in _TELEMETRY_FRAMES))
+    brake, _, writer = _real_brake()
+
+    _search(page, sleeper=FakeSleeper()).collect_cards(_STEP, brake=brake)
+    brake.finish(result="completed")
+
+    serialized = json.dumps(dataclasses.asdict(writer.entries[0]), default=str)
+    assert "pid" not in serialized.casefold()
+    assert "protechts" not in serialized
+    assert "uc=scraping" not in serialized

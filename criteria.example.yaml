@@ -3,20 +3,20 @@ searches:
   -
     # Puestos o palabras clave del título
     roles: ["desarrollador backend"]
-    # Ubicaciones geográficas de la búsqueda
+    # Una ubicación por búsqueda, con un nombre del mapa: Unión Europea, España, Polonia, Madrid o Madrid y alrededores
     locations: ["Madrid"]
     # Modalidad deseada para esta búsqueda
     modality: remote
-    # Antigüedad máxima de la publicación (24 h en LinkedIn)
+    # Antigüedad máxima: r86400 (24 h), r604800 (última semana) o r2592000 (último mes); el prefijo f_TPR= es opcional y vacío no filtra
     posted_within: "f_TPR=r86400"
   -
     # Puestos o palabras clave del título
     roles: ["desarrollador backend"]
-    # Ubicaciones geográficas de la búsqueda
+    # Una ubicación por búsqueda, con un nombre del mapa: Unión Europea, España, Polonia, Madrid o Madrid y alrededores
     locations: ["Madrid"]
     # Modalidades deseadas para esta búsqueda
     modality: [remote, hybrid]
-    # Antigüedad máxima de la publicación (24 h en LinkedIn)
+    # Antigüedad máxima: r86400 (24 h), r604800 (última semana) o r2592000 (último mes); el prefijo f_TPR= es opcional y vacío no filtra
     posted_within: "f_TPR=r86400"
 # Límites por ejecución del flujo diario
 limits:

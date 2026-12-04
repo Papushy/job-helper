@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol, runtime_checkable
+from typing import Literal, Protocol, runtime_checkable
 
-from job_helper.domain.risk_signal import RiskSignal
+from job_helper.domain.risk_signal import RiskOrigin, RiskSignal
+
+RunNotice = Literal["zero_cards"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,6 +27,9 @@ class RunLogEntry:
     max_profiles_visited: int
     signal: RiskSignal | None
     result: str
+    signal_marker: str | None = None
+    signal_origin: RiskOrigin | None = None
+    notices: tuple[RunNotice, ...] = ()
 
 
 @runtime_checkable

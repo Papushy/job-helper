@@ -1,7 +1,8 @@
 """Composición de la shortlist diaria y del primer login para el notebook.
 
-`list_daily_shortlist` valida la configuración de OpenCode, abre Chrome con su
-sesión, ejecuta el caso de uso y cierra la sesión, también cuando algo falla.
+`list_daily_shortlist` valida la configuración de OpenCode, conecta con el Chrome
+que la persona abrió con el script de `open_chrome`, ejecuta el caso de uso y
+cierra la sesión, también cuando algo falla.
 `first_login` abre Chrome con el perfil dedicado para iniciar sesión a mano.
 Ninguno lee `.env` ni el entorno: los ajustes de OpenCode llegan por parámetro.
 Los errores conocidos llegan como `DailyShortlistError` con su mensaje;
@@ -65,9 +66,9 @@ def list_daily_shortlist(
 ) -> Shortlist:
     """Ejecuta la shortlist diaria con Chrome y devuelve la lista de ofertas.
 
-    La configuración de OpenCode se valida antes de abrir Chrome. La sesión se
-    cierra siempre que se abrió, salvo ante una señal de riesgo: entonces Chrome
-    queda abierto para que la persona resuelva la verificación. Un error
+    La configuración de OpenCode se valida antes de conectar con Chrome. La
+    sesión se cierra siempre que se abrió, salvo ante una señal de riesgo:
+    entonces Chrome queda abierto para que la persona resuelva la verificación. Un error
     conocido sale con su mensaje; uno técnico sale con `_GENERIC_MESSAGE`, sin
     `__cause__` que muestre detalles.
 
@@ -101,15 +102,14 @@ def _run_with_chrome(
     criteria_path: Path,
     data_dir: Path,
 ) -> Shortlist:
-    """Abre la sesión de Chrome, ejecuta el caso de uso y la cierra.
+    """Conecta con Chrome, ejecuta el caso de uso y corta la sesión.
 
     Ante una señal de riesgo deja Chrome abierto en la página de la señal; en
-    cualquier otro caso, lo cierra.
+    cualquier otro caso, corta la conexión.
     """
     session = ChromeSession()
     keep_open = False
     try:
-        session.start()
         session.connect()
         page = session.new_page()
         daily = build_daily_shortlist_service(

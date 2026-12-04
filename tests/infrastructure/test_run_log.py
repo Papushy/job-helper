@@ -12,8 +12,9 @@ from job_helper.application.run_log_writer import (
     PageVisit,
     RunLogEntry,
     RunLogWriter,
+    RunNotice,
 )
-from job_helper.domain.risk_signal import RiskSignal
+from job_helper.domain.risk_signal import RiskOrigin, RiskSignal
 from job_helper.infrastructure.storage.run_log import JsonRunLog
 
 _STARTED_AT = datetime(
@@ -32,6 +33,9 @@ def _entry(
     *,
     result: str = "stopped_by_risk",
     signal: RiskSignal | None = RiskSignal.CAPTCHA,
+    signal_marker: str | None = "/checkpoint",
+    signal_origin: RiskOrigin | None = RiskOrigin.URL,
+    notices: tuple[RunNotice, ...] = (),
 ) -> RunLogEntry:
     return RunLogEntry(
         started_at=_STARTED_AT,
@@ -47,6 +51,9 @@ def _entry(
         max_profiles_visited=4,
         signal=signal,
         result=result,
+        signal_marker=signal_marker,
+        signal_origin=signal_origin,
+        notices=notices,
     )
 
 
@@ -72,12 +79,45 @@ def test_write_solo_escribe_las_claves_del_contrato(tmp_path: Path) -> None:
         "max_offers_opened": 7,
         "max_profiles_visited": 4,
         "signal": "captcha",
+        "signal_marker": "/checkpoint",
+        "signal_origin": "url",
+        "notices": [],
         "result": "stopped_by_risk",
     }
     assert isinstance(writer, RunLogWriter)
     assert list(payload) == list(expected)
     assert payload == expected
     assert list(payload["pages"][0]) == ["url", "visited_at"]
+
+
+def test_write_guarda_avisos_y_origen_sin_urls_de_frames_ni_pid(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "data" / "runs.jsonl"
+    writer = JsonRunLog(path)
+
+    writer.write(
+        _entry(
+            result="completed",
+            signal=None,
+            signal_marker=None,
+            signal_origin=None,
+            notices=("zero_cards",),
+        )
+    )
+    writer.write(_entry(signal_origin=RiskOrigin.IFRAME, signal_marker="captcha"))
+
+    completed, stopped = (
+        json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+    )
+    assert completed["notices"] == ["zero_cards"]
+    assert completed["signal_marker"] is None
+    assert completed["signal_origin"] is None
+    assert stopped["signal_origin"] == "iframe"
+    assert stopped["signal_marker"] == "captcha"
+    text = path.read_text(encoding="utf-8")
+    for forbidden in ("pid", "cookie", "li_at", "li.protechts", "uc=scraping"):
+        assert forbidden not in text
 
 
 def test_write_anade_una_linea_por_ejecucion(tmp_path: Path) -> None:

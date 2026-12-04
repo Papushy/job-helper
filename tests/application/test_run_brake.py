@@ -14,7 +14,7 @@ from job_helper.application.run_brake import (
 )
 from job_helper.application.run_log_writer import PageVisit, RunLogEntry
 from job_helper.domain.criteria import Limits
-from job_helper.domain.risk_signal import RiskSignal
+from job_helper.domain.risk_signal import RiskOrigin, RiskSignal
 
 _STARTED_AT = datetime(2026, 12, 2, 9, 0, tzinfo=timezone.utc)
 _VISITED_AT = datetime(2026, 12, 2, 9, 1, tzinfo=timezone.utc)
@@ -101,6 +101,9 @@ def test_observe_frena_escribe_el_bloqueo_y_deja_log() -> None:
             max_profiles_visited=4,
             signal=RiskSignal.CAPTCHA,
             result="stopped_by_risk",
+            signal_marker="/checkpoint",
+            signal_origin=RiskOrigin.URL,
+            notices=(),
         )
     ]
     assert clock.calls == 3
@@ -114,18 +117,44 @@ def test_observe_frena_con_un_frame_de_challenge_y_no_guarda_su_url() -> None:
     )
     brake.start(limits=_limits())
     url = "https://www.linkedin.com/jobs/view/123"
-    frame_url = "https://li.protechts.net/challenge?uc=scraping&session=secreto"
+    # No es de telemetría: un iframe de desafío visible con identificador de sesión.
+    frame_url = "https://www.linkedin.com/checkpoint/frame?session=secreto"
 
     with pytest.raises(RiskDetectedError) as exc_info:
-        brake.observe(url=url, title="Desarrollador Python", frame_urls=(frame_url,))
+        brake.observe(
+            url=url,
+            title="Desarrollador Python",
+            visible_frame_urls=(frame_url,),
+        )
 
     assert exc_info.value.signal is RiskSignal.CAPTCHA
     assert frame_url not in str(exc_info.value)
     assert blocker.block_calls == [(RiskSignal.CAPTCHA.value, _VISITED_AT)]
     assert len(writer.entries) == 1
-    assert writer.entries[0].pages == (PageVisit(url=url, visited_at=_VISITED_AT),)
-    assert "secreto" not in repr(writer.entries[0])
+    entry = writer.entries[0]
+    assert entry.pages == (PageVisit(url=url, visited_at=_VISITED_AT),)
+    assert entry.signal_marker == "/checkpoint"
+    assert entry.signal_origin is RiskOrigin.IFRAME
+    # Ni la URL del frame ni su sesión llegan al registro ni al bloqueo.
+    assert "secreto" not in repr(entry)
+    assert "secreto" not in repr(blocker.block_calls)
     assert clock.calls == 3
+
+
+def test_frame_de_telemetria_con_uc_scraping_no_frena_la_ejecucion() -> None:
+    brake, blocker, writer, _ = _build_brake(_STARTED_AT, _VISITED_AT, _FINISHED_AT)
+    brake.start(limits=_limits())
+
+    brake.observe(
+        url="https://www.linkedin.com/jobs/view/123",
+        title="Desarrollador Python",
+        visible_frame_urls=(),
+    )
+    brake.finish(result="completed")
+
+    assert blocker.block_calls == []
+    assert writer.entries[0].signal_marker is None
+    assert writer.entries[0].signal_origin is None
 
 
 def test_observe_sin_frame_urls_sigue_funcionando() -> None:
@@ -137,6 +166,38 @@ def test_observe_sin_frame_urls_sigue_funcionando() -> None:
 
     assert blocker.block_calls == []
     assert writer.entries[0].result == "completed"
+
+
+def test_zero_cards_se_anade_una_sola_vez_y_llega_al_registro() -> None:
+    brake, _, writer, _ = _build_brake(_STARTED_AT, _VISITED_AT, _FINISHED_AT)
+    brake.start(limits=_limits())
+
+    brake.notice("zero_cards")
+    brake.notice("zero_cards")
+    brake.finish(result="completed")
+
+    assert writer.entries[0].notices == ("zero_cards",)
+
+
+def test_aviso_desconocido_es_error_y_no_se_registra() -> None:
+    brake, _, writer, _ = _build_brake(_STARTED_AT, _FINISHED_AT)
+    brake.start(limits=_limits())
+
+    with pytest.raises(ValueError):
+        brake.notice("otro_aviso")  # type: ignore[arg-type]
+    brake.finish(result="completed")
+
+    assert writer.entries[0].notices == ()
+
+
+def test_aviso_sin_ejecucion_activa_falla() -> None:
+    brake, _, writer, _ = _build_brake(_STARTED_AT, _FINISHED_AT)
+    brake.start(limits=_limits())
+    brake.finish(result="completed")
+
+    with pytest.raises(RuntimeError):
+        brake.notice("zero_cards")
+    assert writer.entries[0].notices == ()
 
 
 def test_start_rechaza_la_ejecucion_con_bloqueo_presente() -> None:
