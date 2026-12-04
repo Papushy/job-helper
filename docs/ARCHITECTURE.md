@@ -75,6 +75,6 @@ def build_daily_shortlist(*, profile: ProfileSource, offers: OfferSource, ...):
 - El dominio usa pydantic para sus modelos, sin entrada ni salida y sin Playwright, LangChain, LangGraph ni Jupyter.
 - El catálogo de errores vive en `shared`, y `shared` no importa otras capas.
 - `job_helper.bootstrap` ofrece dos entradas: `list_daily_shortlist`, para el notebook, y `build_daily_shortlist_service`, para scripts.
-- `list_daily_shortlist` abre y cierra Chrome con `infrastructure/browser/chrome_session`. Ninguno de los dos módulos importa Playwright directamente; `chrome_session` lo carga al importarse.
+- `list_daily_shortlist` abre Chrome con `infrastructure/browser/chrome_session` y lo cierra al terminar. Ante `RiskDetectedError`, `_run_with_chrome` llama a `keep_open()` en lugar de `close()`: Chrome queda abierto en la página de riesgo hasta que la persona lo cierra. Ninguno de los dos módulos importa Playwright directamente; `chrome_session` lo carga al importarse.
 - `build_daily_shortlist_service` recibe la página ya abierta. `list_daily_shortlist` la obtiene de `chrome_session`.
 - Ambas entradas importan `infrastructure/ai`, `infrastructure/storage` y `infrastructure/browser/linkedin_jobs`.

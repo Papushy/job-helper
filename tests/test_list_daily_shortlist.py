@@ -94,6 +94,9 @@ class FakeChromeSession:
     def close(self) -> None:
         self.calls.append("close")
 
+    def keep_open(self) -> None:
+        self.calls.append("keep_open")
+
 
 class FakeService:
     """Doble del caso de uso: devuelve una shortlist o lanza un error."""
@@ -247,8 +250,115 @@ def test_risk_detected_muestra_su_mensaje(
     with pytest.raises(DailyShortlistError) as caught:
         list_daily_shortlist(environ=_environ(), **_paths(tmp_path))
 
-    assert caught.value.message == str(RiskDetectedError(signal))
+    assert caught.value.message.startswith(str(RiskDetectedError(signal)))
     assert "Traceback" not in caught.value.message
+
+
+@pytest.mark.parametrize("signal", list(RiskSignal))
+def test_risk_detected_deja_chrome_abierto(
+    tmp_path: Path,
+    service_calls: dict[str, Any],
+    signal: RiskSignal,
+) -> None:
+    """Escenario 1 y CB-03: cualquier señal de riesgo deja Chrome abierto."""
+    service_calls["service"] = FakeService(error=RiskDetectedError(signal))
+
+    with pytest.raises(DailyShortlistError):
+        list_daily_shortlist(environ=_environ(), **_paths(tmp_path))
+
+    session = FakeChromeSession.instances[0]
+    assert session.calls == ["start", "connect", "new_page", "keep_open"]
+    assert "close" not in session.calls
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        RunBlockedError("La ejecución anterior quedó bloqueada."),
+        DomainError(
+            kind=Kind.CONFLICT,
+            code="offer.state",
+            message="El estado de la oferta no se pudo guardar.",
+            entity="offer",
+            field="state",
+        ),
+        RuntimeError(f"fallo con {SECRET_IN_ERROR}"),
+    ],
+    ids=["bloqueo_previo", "dominio", "tecnico"],
+)
+def test_otros_errores_cierran_chrome(
+    tmp_path: Path,
+    service_calls: dict[str, Any],
+    error: BaseException,
+) -> None:
+    """Escenario 2: cualquier error que no es una señal de riesgo cierra Chrome."""
+    service_calls["service"] = FakeService(error=error)
+
+    with pytest.raises(DailyShortlistError):
+        list_daily_shortlist(environ=_environ(), **_paths(tmp_path))
+
+    session = FakeChromeSession.instances[0]
+    assert session.calls == ["start", "connect", "new_page", "close"]
+    assert "keep_open" not in session.calls
+
+
+def test_fallo_de_chrome_al_conectar_cierra_sin_keep_open(
+    tmp_path: Path,
+    service_calls: dict[str, Any],
+) -> None:
+    """Escenario 2: un fallo de Chrome al conectar cierra la sesión."""
+    FakeChromeSession.fail_on = "connect"
+    FakeChromeSession.error = BrowserSessionError(message="Chrome no respondió.")
+
+    with pytest.raises(DailyShortlistError):
+        list_daily_shortlist(environ=_environ(), **_paths(tmp_path))
+
+    session = FakeChromeSession.instances[0]
+    assert session.calls == ["start", "connect", "close"]
+
+
+def test_aviso_de_riesgo_incluye_instrucciones_de_recuperacion(
+    tmp_path: Path,
+    service_calls: dict[str, Any],
+) -> None:
+    """Escenario 3: el aviso dice qué hacer tras una señal de riesgo."""
+    signal = RiskSignal.CAPTCHA
+    service_calls["service"] = FakeService(error=RiskDetectedError(signal))
+
+    with pytest.raises(DailyShortlistError) as caught:
+        list_daily_shortlist(environ=_environ(), **_paths(tmp_path))
+
+    message = caught.value.message
+    assert message.startswith(str(RiskDetectedError(signal)))
+    assert message.count(str(RiskDetectedError(signal))) == 1
+    assert "invisible" in message
+    assert "iframe" in message
+    assert "ventana de Chrome que sigue abierta" in message
+    assert "cierra Chrome" in message
+    assert "data/run-block" in message
+    assert "vuelve a ejecutar la celda" in message
+
+
+@pytest.mark.parametrize(
+    "signal",
+    [RiskSignal.UNUSUAL_ACTIVITY, RiskSignal.SESSION_CLOSED],
+)
+def test_actividad_inusual_y_sesion_cerrada_dejan_chrome_abierto(
+    tmp_path: Path,
+    service_calls: dict[str, Any],
+    signal: RiskSignal,
+) -> None:
+    """CB-03: las otras dos señales también dejan Chrome abierto y añaden el aviso."""
+    service_calls["service"] = FakeService(error=RiskDetectedError(signal))
+
+    with pytest.raises(DailyShortlistError) as caught:
+        list_daily_shortlist(environ=_environ(), **_paths(tmp_path))
+
+    session = FakeChromeSession.instances[0]
+    assert session.calls[-1] == "keep_open"
+    assert str(RiskDetectedError(signal)) in caught.value.message
+    assert "data/run-block" in caught.value.message
+    assert "vuelve a ejecutar la celda" in caught.value.message
 
 
 def test_error_tecnico_sale_con_texto_generico_sin_causa(

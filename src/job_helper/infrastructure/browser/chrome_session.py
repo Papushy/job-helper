@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -183,6 +184,24 @@ class ChromeSession:
             self._process.terminate()
             self._process.wait()
             self._process = None
+        self._port = None
+        self._lease.release()
+
+    def keep_open(self) -> None:
+        """Suelta Playwright y el puerto, y deja Chrome abierto.
+
+        No cierra la conexión CDP ni termina el proceso de Chrome: la
+        ventana queda en la página donde apareció la señal de riesgo.
+        Si Playwright no se detiene, el fallo se traga y la sesión queda
+        soltada igual. Es idempotente y no falla sin sesión.
+        """
+        if self._playwright is not None:
+            with suppress(Exception):
+                self._playwright.stop()
+        self._playwright = None
+        self._browser = None
+        self._context = None
+        self._process = None
         self._port = None
         self._lease.release()
 
