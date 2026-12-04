@@ -44,9 +44,10 @@ from job_helper.domain.job_offer import JobOffer
 from job_helper.domain.modality import Modality
 from job_helper.domain.offer_state import OfferState
 from job_helper.domain.profile_terms import ProfileTerms
-from job_helper.domain.search_url import build_search_urls
+from job_helper.domain.search_url import build_search_steps
 from job_helper.domain.seniority import Seniority
 from job_helper.domain.volume_budget import volume_budget
+from job_helper.shared.errors import DomainError
 
 _PROFILE_TEXT = (
     "## Dominado\nPython, SQL\n\n## En aprendizaje\nGo\n\n## Notas\nTexto ficticio.\n"
@@ -159,7 +160,7 @@ class FakeOfferSource:
 
     def collect_offers(
         self,
-        urls: Any,
+        steps: Any,
         *,
         criteria: Criteria,
         seen_ids: frozenset[str],
@@ -169,7 +170,7 @@ class FakeOfferSource:
         self.events.append("collect")
         self.calls.append(
             {
-                "urls": tuple(urls),
+                "steps": tuple(steps),
                 "criteria": criteria,
                 "seen_ids": seen_ids,
                 "budget": budget,
@@ -483,7 +484,7 @@ def test_hiring_contact_never_reaches_memory_state_log_or_shortlist(
     assert all(_CONTACT not in text for text in leaked)
 
 
-def test_collect_offers_receives_urls_known_ids_and_budget() -> None:
+def test_collect_offers_receives_search_steps_known_ids_and_budget() -> None:
     criteria = _criteria()
     harness = Harness(
         criteria=FakeCriteriaSource(criteria),
@@ -495,7 +496,7 @@ def test_collect_offers_receives_urls_known_ids_and_budget() -> None:
     assert harness.offers is not None
     assert len(harness.offers.calls) == 1
     call = harness.offers.calls[0]
-    assert call["urls"] == build_search_urls(criteria)
+    assert call["steps"] == build_search_steps(criteria)
     assert call["seen_ids"] == frozenset({"9", "10"})
     assert call["budget"] == volume_budget(criteria.limits)
     assert call["criteria"] == criteria
@@ -547,6 +548,23 @@ def test_completed_run_closes_brake_once_with_completed_result() -> None:
     assert harness.log.entries[0].result == "completed"
     assert harness.log.entries[0].signal is None
     assert harness.blocker.block_calls == []
+
+
+def test_sin_roles_falla_antes_de_navegar_y_sin_registro() -> None:
+    """CB-01: sin roles la búsqueda es de validación; no se abre ni se registra."""
+    base = _criteria()
+    no_roles = base.model_copy(
+        update={"searches": (base.searches[0].model_copy(update={"roles": ()}),)}
+    )
+    harness = Harness(criteria=FakeCriteriaSource(no_roles))
+
+    with pytest.raises(DomainError) as exc_info:
+        harness.execute()
+
+    assert exc_info.value.code == "search.roles.no_roles"
+    assert harness.offers is not None
+    assert harness.offers.calls == []
+    assert harness.log.entries == []
 
 
 def test_blocked_run_raises_and_does_not_collect_offers() -> None:

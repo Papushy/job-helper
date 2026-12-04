@@ -30,6 +30,11 @@ class JsonRunLog:
             "max_offers_opened": entry.max_offers_opened,
             "max_profiles_visited": entry.max_profiles_visited,
             "signal": entry.signal.value if entry.signal is not None else None,
+            "signal_marker": entry.signal_marker,
+            "signal_origin": (
+                entry.signal_origin.value if entry.signal_origin is not None else None
+            ),
+            "notices": list(entry.notices),
             "result": entry.result,
         }
         flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW

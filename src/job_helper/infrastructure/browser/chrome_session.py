@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import shutil
 import subprocess
-import sys
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
@@ -18,35 +16,29 @@ from job_helper.domain.session_policy import (
     SessionVerdict,
     decide_session,
 )
-from job_helper.infrastructure.browser.port_lease import (
-    LocalPortLease,
-    PortLeaseError,
+from job_helper.infrastructure.browser.open_chrome import (
+    DEFAULT_PORT,
+    DEFAULT_PORT_FILE,
+    DEFAULT_PROFILE_DIR,
+    chrome_executable,
+    valid_port,
 )
-from job_helper.infrastructure.browser.sleep import sleep
 
-_STARTUP_CHECK_ATTEMPTS = 3
-_STARTUP_CHECK_INTERVAL_SECONDS = 0.2
-
-_CHROME_CANDIDATES: dict[str, tuple[str, ...]] = {
-    "darwin": ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",),
-    "linux": ("google-chrome", "google-chrome-stable", "chromium-browser", "chromium"),
-    "win32": (
-        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-    ),
-}
+_OPEN_CHROME_HINT = (
+    "Abre Chrome a mano con el script "
+    "«python -m job_helper.infrastructure.browser.open_chrome» "
+    "y escribe su puerto en data/chrome-port."
+)
 
 
-def _chrome_executable() -> str:
-    """Devuelve el ejecutable de Chrome de la plataforma actual."""
-    candidates = _CHROME_CANDIDATES.get(sys.platform, ())
-    for candidate in candidates:
-        if Path(candidate).is_absolute():
-            if Path(candidate).is_file():
-                return candidate
-        elif shutil.which(candidate) is not None:
-            return candidate
-    return candidates[0] if candidates else "google-chrome"
+def _read_port(port_file: Path) -> int:
+    """Lee el puerto de `port_file`; con fichero ausente o no válido, 9222."""
+    try:
+        text = port_file.read_text(encoding="utf-8").strip()
+        port = int(text)
+    except (OSError, ValueError):
+        return DEFAULT_PORT
+    return port if valid_port(port) else DEFAULT_PORT
 
 
 def _start_playwright() -> Any:
@@ -58,85 +50,49 @@ class ChromeSession:
     """Chrome con perfil dedicado, controlado por CDP.
 
     Adaptador que satisface el puerto ``BrowserSession`` de la
-    aplicación de forma estructural y conserva solo lo específico de
-    Chrome: el ejecutable por plataforma, las banderas, el lanzamiento
-    con ``subprocess`` y la conexión ``connect_over_cdp`` con
-    Playwright. El veredicto de sesión lo decide la política del
-    dominio, el puerto local lo arrienda ``LocalPortLease`` y los
-    fallos se entregan como ``BrowserSessionError``. No automatiza
-    ninguna acción en LinkedIn.
+    aplicación de forma estructural. No arranca Chrome: la persona lo
+    abre a mano con el script de ``open_chrome`` y escribe su puerto
+    en ``data/chrome-port``. ``connect`` lee ese puerto, con 9222 por
+    defecto. El veredicto de sesión lo decide la política del dominio
+    y los fallos se entregan como ``BrowserSessionError``. No
+    automatiza ninguna acción en LinkedIn.
     """
 
     def __init__(
         self,
         *,
-        profile_dir: str | Path = ".job-helper/chrome-profile",
-        port_file: str | Path = "data/chrome-port",
+        profile_dir: str | Path = DEFAULT_PROFILE_DIR,
+        port_file: str | Path = DEFAULT_PORT_FILE,
         launcher: Callable[[list[str]], Any] | None = None,
-        port_picker: Callable[[str], int] | None = None,
         playwright_factory: Callable[[], Any] | None = None,
-        sleeper: Callable[[float], None] = sleep,
     ) -> None:
         self._profile_dir = Path(profile_dir)
+        self._port_file = Path(port_file)
         self._launcher = launcher if launcher is not None else subprocess.Popen
         self._playwright_factory = (
             playwright_factory if playwright_factory is not None else _start_playwright
         )
-        self._sleeper = sleeper
-        self._lease = LocalPortLease(port_file, port_picker=port_picker)
-        self._port: int | None = None
-        self._process: Any = None
         self._playwright: Any = None
         self._browser: Any = None
         self._context: Any = None
 
-    def start(self) -> None:
-        """Arranca Chrome con el perfil dedicado y un puerto arrendado.
-
-        El arrendamiento elige el puerto libre en ``127.0.0.1`` y
-        reintenta con otro si el elegido se ocupa; esta clase solo
-        lanza Chrome como proceso normal —sin headless y sin banderas
-        de automatización— y comprueba que sigue vivo. El fichero del
-        puerto lo escribe el arrendamiento cuando el arranque se
-        confirma. Un fallo del lanzamiento o del arrendamiento se
-        convierte en un error técnico, sin dejar fichero de puerto.
-        """
-
-        def launch(port: int) -> None:
-            arguments = [
-                f"--remote-debugging-port={port}",
-                f"--user-data-dir={self._profile_dir}",
-            ]
-            process = self._launcher([_chrome_executable(), *arguments])
-            if not self._startup_process_alive(process):
-                raise BrowserSessionError(
-                    message="El navegador terminó nada más arrancar.",
-                )
-            self._process = process
-
-        try:
-            self._port = self._lease.reserve(launch)
-        except (OSError, PortLeaseError) as cause:
-            raise BrowserSessionError(
-                message="No se pudo arrancar el navegador.",
-            ) from cause
-
     def connect(self) -> None:
-        """Conecta por CDP y deja que la política decida la sesión.
+        """Conecta por CDP al Chrome abierto y deja que la política decida.
 
+        Lee el puerto de ``data/chrome-port`` (9222 si falta o no es válido).
         Comprueba el indicador de automatización y los nombres de las
         cookies del contexto con la política del dominio: el modo
         automatización se rechaza sin aviso y la falta de la cookie de
         sesión pide usar el modo «primer login». Cualquier fallo de la
         conexión se convierte en un error técnico con la causa
-        conservada y un mensaje sin detalles internos.
+        conservada, un mensaje sin detalles internos y el hint de abrir
+        Chrome con el script.
         """
-        if self._port is None:
-            raise BrowserSessionError(message="No hay sesión de navegador arrancada.")
+        port = _read_port(self._port_file)
         try:
             self._playwright = self._playwright_factory()
             self._browser = self._playwright.chromium.connect_over_cdp(
-                f"http://{LOCAL_BIND_HOST}:{self._port}",
+                f"http://{LOCAL_BIND_HOST}:{port}",
             )
             self._context = self._browser.contexts[0]
             webdriver = self._context.pages[0].evaluate("navigator.webdriver")
@@ -148,6 +104,7 @@ class ChromeSession:
         except Exception as cause:
             raise BrowserSessionError(
                 message="No se pudo conectar con el navegador.",
+                hint=_OPEN_CHROME_HINT,
             ) from cause
         if verdict is SessionVerdict.AUTOMATION_DETECTED:
             raise BrowserSessionError(
@@ -162,33 +119,35 @@ class ChromeSession:
     def first_login(self) -> None:
         """Abre Chrome visible con el perfil para iniciar sesión a mano.
 
-        No usa Playwright, no arrienda puerto ni escribe su fichero.
-        Termina cuando la persona cierra Chrome: el código no termina
-        el proceso ni automatiza ningún paso del login.
+        No usa Playwright ni lee el puerto. Termina cuando la persona
+        cierra Chrome: el código no termina el proceso ni automatiza
+        ningún paso del login.
         """
         arguments = [f"--user-data-dir={self._profile_dir}"]
-        process = self._launcher([_chrome_executable(), *arguments])
+        process = self._launcher([chrome_executable(), *arguments])
         process.wait()
 
     def close(self) -> None:
-        """Cierra la conexión CDP, Chrome y libera el arrendamiento."""
-        if self._browser is not None:
-            self._browser.close()
+        """Corta la conexión CDP, suelta Playwright y borra el puerto.
+
+        No cierra Chrome: la ventana la cierra la persona. Borra
+        ``data/chrome-port`` para no reutilizar un puerto obsoleto.
+        """
+        try:
+            if self._browser is not None:
+                self._browser.close()
+        finally:
             self._browser = None
-        if self._context is not None:
             self._context = None
-        if self._playwright is not None:
-            self._playwright.stop()
-            self._playwright = None
-        if self._process is not None:
-            self._process.terminate()
-            self._process.wait()
-            self._process = None
-        self._port = None
-        self._lease.release()
+            try:
+                if self._playwright is not None:
+                    self._playwright.stop()
+            finally:
+                self._playwright = None
+                self._port_file.unlink(missing_ok=True)
 
     def keep_open(self) -> None:
-        """Suelta Playwright y el puerto, y deja Chrome abierto.
+        """Suelta Playwright y deja Chrome abierto.
 
         No cierra la conexión CDP ni termina el proceso de Chrome: la
         ventana queda en la página donde apareció la señal de riesgo.
@@ -201,9 +160,6 @@ class ChromeSession:
         self._playwright = None
         self._browser = None
         self._context = None
-        self._process = None
-        self._port = None
-        self._lease.release()
 
     def new_page(self) -> Any:
         """Abre una página nueva en la sesión conectada.
@@ -211,20 +167,10 @@ class ChromeSession:
         Requiere haber conectado con ``connect`` y no haber cerrado;
         sin sesión conectada lanza ``BrowserSessionError``. Devuelve
         la ``Page`` de Playwright del contexto; no escribe en la
-        página ni hace acciones en LinkedIn. No cambia
-        ``BrowserSession`` ni el arrendamiento del puerto.
+        página ni hace acciones en LinkedIn.
         """
         if self._context is None:
             raise BrowserSessionError(
                 message="No hay sesión de navegador conectada.",
             )
         return self._context.new_page()
-
-    def _startup_process_alive(self, process: Any) -> bool:
-        """Comprueba, en un margen breve, que el proceso sigue vivo."""
-        for check in range(_STARTUP_CHECK_ATTEMPTS):
-            if process.poll() is not None:
-                return False
-            if check + 1 < _STARTUP_CHECK_ATTEMPTS:
-                self._sleeper(_STARTUP_CHECK_INTERVAL_SECONDS)
-        return True

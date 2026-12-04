@@ -30,7 +30,7 @@ def test_rubric_accepts_example_weights() -> None:
 
 
 def test_rubric_weights_sum_error() -> None:
-    assert set(REASONS) == {"weights_sum"}
+    assert {"weights_sum", "no_roles", "unknown_location"} <= set(REASONS)
     spec = REASONS["weights_sum"]
     assert spec.kind == Kind.VALIDATION
     assert spec.message == "Los pesos de la rúbrica no suman 100."

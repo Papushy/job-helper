@@ -5,7 +5,7 @@
 
 services:
   mem0-qdrant:
-    image: qdrant/qdrant:v1.15.5
+    image: qdrant/qdrant:v1.20.2
     ports:
       - "127.0.0.1:6334:6333"
     volumes:

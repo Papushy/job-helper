@@ -16,7 +16,7 @@ from job_helper.domain.fit_score import score_offer
 from job_helper.domain.job_offer import JobOffer
 from job_helper.domain.offer_state import OfferState
 from job_helper.domain.profile_terms import ProfileTerms, parse_profile_terms
-from job_helper.domain.search_url import build_search_urls
+from job_helper.domain.search_url import build_search_steps
 from job_helper.domain.shortlist import ScoredOffer, Shortlist, select_shortlist
 from job_helper.domain.volume_budget import volume_budget
 
@@ -38,16 +38,16 @@ def build_daily_shortlist(
     def execute(command: BuildDailyShortlistCommand) -> Shortlist:
         loaded_criteria = criteria.load()
         profile_text = profile.load()
+        steps = build_search_steps(loaded_criteria)
 
         brake = new_brake()
         brake.start(limits=loaded_criteria.limits)
 
-        urls = build_search_urls(loaded_criteria)
         seen_ids = states.load_known_ids()
         budget = volume_budget(loaded_criteria.limits)
 
         collected, _ = offers.collect_offers(
-            urls,
+            steps,
             criteria=loaded_criteria,
             seen_ids=seen_ids,
             brake=brake,

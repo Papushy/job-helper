@@ -1,101 +1,118 @@
-"""Construcción pura de URLs de búsqueda de ofertas de LinkedIn."""
+"""Pasos puros de búsqueda de ofertas de LinkedIn: consulta, ubicación y fecha.
+
+La recolección no construye URLs con parámetros. Abre la página base y escribe
+la consulta en la caja de búsqueda; la ubicación y la fecha se eligen en los
+filtros. Los ids de ubicación sirven para validar la opción elegida, nunca para
+montar una URL.
+"""
 
 from __future__ import annotations
 
 from typing import Final
-from urllib.parse import urlencode, urlsplit, urlunsplit
 
-from job_helper.domain.criteria import Criteria, Search
+from pydantic import Field
+
+from job_helper.domain.criteria import Criteria
 from job_helper.domain.modality import Modality
+from job_helper.domain.model import DomainModel
+from job_helper.shared.errors import fail
 
 LINKEDIN_JOBS_SEARCH_URL: Final = "https://www.linkedin.com/jobs/search/"
 
 F_TPR_PREFIX: Final = "f_TPR="
 
-F_WT_CODES: Final[dict[Modality, str]] = {
-    Modality.ONSITE: "1",
-    Modality.REMOTE: "2",
-    Modality.HYBRID: "3",
+GEO_IDS: Final[dict[str, str]] = {
+    "Unión Europea": "91000000",
+    "España": "105646813",
+    "Polonia": "105072130",
+    "Madrid": "100994331",
+    "Madrid y alrededores": "90009790",
+}
+
+MODALITY_TEXT: Final[dict[Modality, str]] = {
+    Modality.REMOTE: "remote",
+    Modality.HYBRID: "hybrid",
+    Modality.ONSITE: "on-site",
+}
+
+DATE_LABELS: Final[dict[str, str]] = {
+    "r86400": "Últimas 24 horas",
+    "r604800": "Última semana",
+    "r2592000": "Último mes",
 }
 
 _ROLES_JOINER: Final = " OR "
-
-_KEYWORDS_PARAM: Final = "keywords"
-_LOCATION_PARAM: Final = "location"
-_F_TPR_PARAM: Final = "f_TPR"
-_F_WT_PARAM: Final = "f_WT"
+_MODALITY_JOINER: Final = " or "
 
 
-def build_search_url(
-    search: Search,
-    *,
-    base_url: str = LINKEDIN_JOBS_SEARCH_URL,
-) -> str:
-    """Construye la URL de búsqueda de una `Search`, sin entrada ni salida.
+class SearchSteps(DomainModel):
+    """Una navegación a la página base y sus interacciones de filtro.
 
-    Parámetros en orden fijo `keywords`, `location`, `f_TPR`, `f_WT`, codificados;
-    los vacíos se omiten. `roles`→`keywords` y `locations`→`location` unidos con
-    ` OR `; `posted_within`→`f_TPR` sin prefijo `f_TPR=`; `modalities`→`f_WT`
-    con códigos `1/2/3` sin repetidos, `unknown` fuera; el resto no entra.
+    `query` se escribe en la caja de búsqueda, `location` es el nombre que se
+    elige en el filtro de ubicación (o `None`) y `posted_within` es el código de
+    fecha de `DATE_LABELS` (o cadena vacía).
     """
-    params: list[tuple[str, str]] = []
 
-    keywords = _join_or(search.roles)
-    if keywords:
-        params.append((_KEYWORDS_PARAM, keywords))
-
-    location = _join_or(search.locations)
-    if location:
-        params.append((_LOCATION_PARAM, location))
-
-    f_tpr = _posted_within_value(search.posted_within)
-    if f_tpr:
-        params.append((_F_TPR_PARAM, f_tpr))
-
-    f_wt = _modalities_value(search.modalities)
-    if f_wt:
-        params.append((_F_WT_PARAM, f_wt))
-
-    base = _base_without_query_or_fragment(base_url)
-    query = urlencode(params)
-    return f"{base}?{query}" if query else base
+    query: str
+    location: str | None = Field(default=None)
+    posted_within: str
 
 
-def build_search_urls(
-    criteria: Criteria,
-    *,
-    base_url: str = LINKEDIN_JOBS_SEARCH_URL,
-) -> tuple[str, ...]:
-    """Una URL por `Search`, en orden, sin duplicados exactos. No usa `limits`."""
-    urls: list[str] = []
-    seen: set[str] = set()
+def build_search_steps(criteria: Criteria) -> tuple[SearchSteps, ...]:
+    """Convierte cada `Search` en un paso, en orden, sin duplicados exactos.
+
+    Como el original (una URL por `Search`), cada `Search` da un solo paso. La caja
+    de ubicación admite una sola: una `Search` con más de una ubicación no vacía
+    falla con validación y hay que separarla en búsquedas distintas. Sin roles, o
+    con una ubicación fuera de `GEO_IDS`, también falla antes de navegar. No usa
+    `limits`.
+    """
+    steps: list[SearchSteps] = []
+    seen: set[SearchSteps] = set()
     for search in criteria.searches:
-        url = build_search_url(search, base_url=base_url)
-        if url in seen:
+        query = _query(search.roles, search.modalities)
+        posted_within = _posted_within_code(search.posted_within)
+        step = SearchSteps(
+            query=query,
+            location=_location(search.locations),
+            posted_within=posted_within,
+        )
+        if step in seen:
             continue
-        seen.add(url)
-        urls.append(url)
-    return tuple(urls)
+        seen.add(step)
+        steps.append(step)
+    return tuple(steps)
 
 
-def _join_or(parts: tuple[str, ...]) -> str:
-    return _ROLES_JOINER.join(part for part in parts if part.strip())
+def _query(roles: tuple[str, ...], modalities: tuple[Modality, ...]) -> str:
+    clean_roles = tuple(role.strip() for role in roles if role.strip())
+    if not clean_roles:
+        fail("search.roles", "no_roles")
+
+    roles_text = _ROLES_JOINER.join(clean_roles)
+    present = set(modalities)
+    modality_text = _MODALITY_JOINER.join(
+        text for modality, text in MODALITY_TEXT.items() if modality in present
+    )
+    return f"{roles_text} {modality_text}" if modality_text else roles_text
 
 
-def _posted_within_value(posted_within: str) -> str:
+def _location(locations: tuple[str, ...]) -> str | None:
+    names = tuple(location.strip() for location in locations if location.strip())
+    if len(names) > 1:
+        fail("search.location", "several_locations")
+    for name in names:
+        if name not in GEO_IDS:
+            fail("search.location", "unknown_location")
+    return names[0] if names else None
+
+
+def _posted_within_code(posted_within: str) -> str:
     raw = posted_within.strip()
     while raw.startswith(F_TPR_PREFIX):
         raw = raw[len(F_TPR_PREFIX) :].strip()
+    if not raw:
+        return ""
+    if raw not in DATE_LABELS:
+        fail("search.posted_within", "invalid_posted_within")
     return raw
-
-
-def _modalities_value(modalities: tuple[Modality, ...]) -> str:
-    present = set(modalities)
-    return ",".join(
-        code for modality, code in F_WT_CODES.items() if modality in present
-    )
-
-
-def _base_without_query_or_fragment(base_url: str) -> str:
-    parts = urlsplit(base_url)
-    return urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))

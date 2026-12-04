@@ -1,4 +1,4 @@
-"""Puerto de fuente de ofertas recolectadas de solo lectura."""
+"""Puerto de fuente de ofertas recolectadas."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from typing import Protocol, runtime_checkable
 from job_helper.application.run_brake import RunBrake
 from job_helper.domain.criteria import Criteria
 from job_helper.domain.job_offer import JobOffer
+from job_helper.domain.search_url import SearchSteps
 from job_helper.domain.volume_budget import VolumeBudget
 
 
@@ -15,15 +16,15 @@ from job_helper.domain.volume_budget import VolumeBudget
 class OfferSource(Protocol):
     """Fuente de ofertas del lado de la aplicación.
 
-    Cualquier adaptador que recorra búsquedas, abra el detalle de las
-    tarjetas aptas con freno y presupuesto, y emita las ofertas que
+    Cualquier adaptador que recorra los pasos de búsqueda, abra el detalle de
+    las tarjetas aptas con freno y presupuesto, y emita las ofertas que
     superan el filtro lo satisface de forma estructural, sin herencia
     nominal.
     """
 
     def collect_offers(
         self,
-        urls: Iterable[str],
+        steps: Iterable[SearchSteps],
         *,
         criteria: Criteria,
         seen_ids: frozenset[str],
