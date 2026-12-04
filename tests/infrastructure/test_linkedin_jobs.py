@@ -170,6 +170,17 @@ def _view_url(linkedin_id: str) -> str:
     return f"https://www.linkedin.com/jobs/view/{linkedin_id}"
 
 
+class MouseDouble:
+    """Doble de `page.mouse`; la rueda genera eventos reales del navegador."""
+
+    def __init__(self, page: "PageDouble") -> None:
+        self._page = page
+
+    def wheel(self, delta_x: int, delta_y: int) -> None:
+        self._page.wheel_calls.append((delta_x, delta_y))
+        self._page.events.append(("wheel", delta_x, delta_y))
+
+
 class PageDouble:
     """Doble de Playwright `Page`; sin red; método no permitido se registra."""
 
@@ -192,7 +203,8 @@ class PageDouble:
         self.events = events if events is not None else []
         self.goto_calls: list[tuple[str, str | None]] = []
         self.wait_for_load_state_calls: list[str | None] = []
-        self.evaluate_calls: list[tuple[str, Any]] = []
+        self.wheel_calls: list[tuple[int, int]] = []
+        self.mouse = MouseDouble(self)
         self.content_calls = 0
         self.title_calls = 0
 
@@ -209,10 +221,6 @@ class PageDouble:
         self.title_calls += 1
         self.events.append(("title", self.title_value))
         return self.title_value
-
-    def evaluate(self, script: str, arg: Any = None, *_: Any, **__: Any) -> None:
-        self.evaluate_calls.append((script, arg))
-        self.events.append(("evaluate", script, arg))
 
     def content(self) -> str:
         self.content_calls += 1
@@ -242,7 +250,7 @@ class BrakeDouble:
         self._risky = risky
         self._error = error
 
-    def observe(self, *, url: str, title: str) -> None:
+    def observe(self, *, url: str, title: str, content: str = "") -> None:
         self.observe_calls.append((url, title))
         self.events.append(("observe", url, title))
         if self._error is not None:
@@ -340,10 +348,10 @@ class DetailBlockingBrake(BrakeDouble):
         super().__init__(events=events)
         self.message = message
 
-    def observe(self, *, url: str, title: str) -> None:
+    def observe(self, *, url: str, title: str, content: str = "") -> None:
         if "/jobs/view/" in url:
             raise RunBlockedError(self.message)
-        super().observe(url=url, title=title)
+        super().observe(url=url, title=title, content=content)
 
 
 class DetailFailingPage(PageDouble):
@@ -375,15 +383,13 @@ def test_collect_cards_goto_wait_and_scroll() -> None:
 
     offers = search.collect_cards(_SEARCH_URL, brake=brake)
 
-    assert page.goto_calls == [(_SEARCH_URL, "load")]
-    assert page.wait_for_load_state_calls == ["load", "load"]
+    assert page.goto_calls == [(_SEARCH_URL, "domcontentloaded")]
+    assert page.wait_for_load_state_calls == ["domcontentloaded", "domcontentloaded"]
     assert page.title_calls == 1
     # Freno antes de scroll/extracción; URL real tras navegar; título de página.
     assert brake.observe_calls == [(page.url, _TITLE)]
-    # Scroll en pasos con `window.scrollBy`; nada escrito en la página.
-    assert len(page.evaluate_calls) == _SCROLL_STEPS
-    assert all(arg == _SCROLL_PIXELS for _, arg in page.evaluate_calls)
-    assert all("scrollBy" in script for script, _ in page.evaluate_calls)
+    # Scroll con la rueda del ratón: eventos reales, sin JavaScript inyectado.
+    assert page.wheel_calls == [(0, _SCROLL_PIXELS)] * _SCROLL_STEPS
     # `page.content()` para extraer; no se silencia nada.
     assert page.content_calls >= 1
     assert page.unknown_calls == []
@@ -419,12 +425,16 @@ def test_collect_cards_goto_wait_before_scroll_and_observe_before_extract() -> N
     # `goto` + espera de carga antes de `observe`.
     assert kinds.index("goto") < kinds.index("wait_for_load_state")
     assert kinds.index("wait_for_load_state") < kinds.index("observe")
-    # Freno antes de scroll/extracción.
-    assert kinds.index("observe") < kinds.index("evaluate")
-    assert kinds.index("observe") < kinds.index("content")
-    # `wait_until="load"`, no `networkidle`.
-    assert page.wait_for_load_state_calls == ["load", "load"]
-    assert page.goto_calls[0][1] == "load"
+    # HTML leído antes del freno para detectar challenges en iframes.
+    assert kinds.index("content") < kinds.index("observe")
+    # Freno antes del scroll con la rueda.
+    assert kinds.index("observe") < kinds.index("wheel")
+    # `wait_until="domcontentloaded"`, no `networkidle`.
+    assert page.wait_for_load_state_calls == [
+        "domcontentloaded",
+        "domcontentloaded",
+    ]
+    assert page.goto_calls[0][1] == "domcontentloaded"
 
 
 # Escenario 8: scroll con `HumanPacer` determinista + `sleep` fake (RF-09)
@@ -449,9 +459,8 @@ def test_scroll_human_pacer_deterministic_fake_sleep() -> None:
     # Misma semilla → mismo orden y duraciones; no se duerme de verdad.
     assert first == second
     assert len(first) == steps + 2  # startup + N entre pasos + lectura
-    # Scroll en N pasos con `window.scrollBy`; nada escrito en la página.
-    assert len(first_page.evaluate_calls) == steps
-    assert all(arg == _SCROLL_PIXELS for _, arg in first_page.evaluate_calls)
+    # Scroll en N pasos con la rueda; nada escrito en la página.
+    assert first_page.wheel_calls == [(0, _SCROLL_PIXELS)] * steps
     assert first_page.unknown_calls == []
 
     # Duraciones de `startup_delay`/`between_steps_delay`/`reading_delay`, orden fijo.
@@ -471,8 +480,7 @@ def test_scroll_steps_and_pixels_configurable_and_no_real_sleep() -> None:
     _search(page, sleeper=sleeper, scroll_steps=1, scroll_pixels=123).collect_cards(
         _SEARCH_URL, brake=BrakeDouble()
     )
-    assert len(page.evaluate_calls) == 1
-    assert page.evaluate_calls[0][1] == 123
+    assert page.wheel_calls == [(0, 123)]
     assert len(sleeper.durations) == 3  # startup + 1 entre pasos + lectura
 
 
@@ -482,7 +490,8 @@ def test_sleep_default_is_infrastructure_sleep_and_injectable() -> None:
     assert params["sleeper"].default is sleep
     assert params["scroll_steps"].default == 3
     assert params["scroll_pixels"].default == 800
-    assert params["wait_until"].default == "load"
+    assert params["wait_until"].default == "domcontentloaded"
+    assert params["timeout_ms"].default == 20_000
 
 
 # Escenario 14: página sin resultados (RF-14, CB-01, CB-22, CB-26)
@@ -751,9 +760,9 @@ def test_brake_captcha_stops() -> None:
     assert len(writer.entries) == 1
     assert writer.entries[0].result == "stopped_by_risk"
     assert writer.entries[0].signal is RiskSignal.CAPTCHA
-    assert page.evaluate_calls == []  # no scroll tras el freno
+    assert page.wheel_calls == []  # no scroll tras el freno
     assert sleeper.durations == []  # no `startup_delay` tras el freno
-    assert page.content_calls == 0  # no extracción tras el freno
+    assert page.content_calls == 1  # HTML leído para detectar la señal
     assert checkpoint not in str(exc_info.value)  # sin datos sensibles
 
 
@@ -792,9 +801,9 @@ def test_brake_unusual_activity_stops(title: str) -> None:
     assert blocker.block_calls == [(RiskSignal.UNUSUAL_ACTIVITY.value, _NOW)]
     assert writer.entries[0].result == "stopped_by_risk"
     assert writer.entries[0].signal is RiskSignal.UNUSUAL_ACTIVITY
-    assert page.evaluate_calls == []
+    assert page.wheel_calls == []
     assert sleeper.durations == []
-    assert page.content_calls == 0
+    assert page.content_calls == 1
 
 
 # Escenario 20: freno sesión cerrada (RF-20)
@@ -821,9 +830,9 @@ def test_brake_session_closed_stops(url: str, title: str) -> None:
     assert blocker.block_calls == [(RiskSignal.SESSION_CLOSED.value, _NOW)]
     assert writer.entries[0].result == "stopped_by_risk"
     assert writer.entries[0].signal is RiskSignal.SESSION_CLOSED
-    assert page.evaluate_calls == []
+    assert page.wheel_calls == []
     assert sleeper.durations == []
-    assert page.content_calls == 0
+    assert page.content_calls == 1
 
 
 # Escenario 21: freno en cada página (RF-19, RF-20, CB-19, CB-20)
@@ -860,12 +869,12 @@ def test_brake_observe_called_every_page() -> None:
     assert [event[2] for event in observes] == [_TITLE] * (len(urls) + len(detail_urls))
     assert offers
     # `observe` antes de scroll/extracción en cada página.
-    assert kinds.index("observe") < kinds.index("evaluate")
-    assert kinds.index("observe") < kinds.index("content")
+    assert kinds.index("content") < kinds.index("observe")
+    assert kinds.index("observe") < kinds.index("wheel")
     # `collect_offers` observa cada búsqueda de `collect_cards` y cada apertura.
     assert len(brake.observe_calls) == len(observes)
 
-    # Por página: `goto`/carga → `observe` → `evaluate` → `content`.
+    # Por página: `goto`/carga → `content` → `observe` → `wheel`.
     pages: list[list[Event]] = []
     current: list[Event] | None = None
     for event in events:
@@ -878,10 +887,10 @@ def test_brake_observe_called_every_page() -> None:
         page_kinds = [event[0] for event in page_events]
         if "observe" in page_kinds:
             observed = page_kinds.index("observe")
-            if "evaluate" in page_kinds:
-                assert observed < page_kinds.index("evaluate")
             if "content" in page_kinds:
-                assert observed < page_kinds.index("content")
+                assert page_kinds.index("content") < observed
+            if "wheel" in page_kinds:
+                assert observed < page_kinds.index("wheel")
 
 
 def test_brake_signal_on_any_page_stops_all() -> None:
@@ -913,8 +922,8 @@ def test_run_blocked_error_propagates() -> None:
     brake = BrakeDouble(error=RunBlockedError("bloqueado"))
     with pytest.raises(RunBlockedError):
         _search(page, sleeper=FakeSleeper()).collect_cards(_SEARCH_URL, brake=brake)
-    assert page.evaluate_calls == []
-    assert page.content_calls == 0
+    assert page.wheel_calls == []
+    assert page.content_calls == 1
 
 
 def test_run_blocked_error_when_prior_block() -> None:
@@ -943,10 +952,19 @@ def test_risk_detected_error_not_silenced() -> None:
 
 
 def test_playwright_error_not_silenced() -> None:
+    class BrokenMouse(MouseDouble):
+        def wheel(self, delta_x: int, delta_y: int) -> None:
+            if self.where == "wheel":
+                raise RuntimeError("wheel falló")
+            super().wheel(delta_x, delta_y)
+
     class BrokenPage(PageDouble):
         def __init__(self, where: str) -> None:
             super().__init__(content="", url=_SEARCH_URL)
             self.where = where
+            broken_mouse = BrokenMouse(self)
+            broken_mouse.where = where
+            self.mouse = broken_mouse
 
         def goto(self, url: str, *, wait_until: str | None = None, **_: Any) -> None:
             if self.where == "goto":
@@ -965,17 +983,12 @@ def test_playwright_error_not_silenced() -> None:
                 raise RuntimeError("title falló")
             return super().title()
 
-        def evaluate(self, script: str, arg: Any = None, *_: Any, **__: Any) -> None:
-            if self.where == "evaluate":
-                raise RuntimeError("evaluate falló")
-            super().evaluate(script, arg)
-
         def content(self) -> str:
             if self.where == "content":
                 raise RuntimeError("content falló")
             return super().content()
 
-    for where in ("goto", "wait_for_load_state", "title", "evaluate", "content"):
+    for where in ("goto", "wait_for_load_state", "title", "wheel", "content"):
         page = BrokenPage(where)
         with pytest.raises(RuntimeError):
             _search(page, sleeper=FakeSleeper()).collect_cards(
@@ -1012,11 +1025,11 @@ def test_read_only_no_input_no_click_no_login() -> None:
         "wait_for_load_state",
         "observe",
         "title",
-        "evaluate",
+        "wheel",
         "content",
     }
-    # `evaluate` solo con el script de scroll read-only; nada escrito.
-    assert all("scrollBy" in script for script, _ in page.evaluate_calls)
+    # El scroll usa la rueda: eventos reales, sin JavaScript inyectado.
+    assert all((dx, dy) == (0, _SCROLL_PIXELS) for dx, dy in page.wheel_calls)
     # `goto` a la búsqueda construida y, de solo lectura, al detalle de las
     # ofertas emitidas; no login; no perfiles.
     search_gotos = [u for u, _ in page.goto_calls if "/jobs/view/" not in u]
@@ -1028,7 +1041,7 @@ def test_read_only_no_input_no_click_no_login() -> None:
     # No `record_profile_visited`; solo búsquedas y `/jobs/view/`.
     assert result.profiles_visited == 0
     assert offers
-    assert all(wait == "load" for _, wait in page.goto_calls)
+    assert all(wait == "domcontentloaded" for _, wait in page.goto_calls)
 
 
 # Escenario 23: integración `ChromeSession`/`BrowserSession` (RF-21, RNF-02, RNF-03)
@@ -1167,10 +1180,10 @@ def test_open_offer_enriches_card_from_detail_fixture() -> None:
 
     # Solo lectura: navegar la URL de la tarjeta, esperar carga, freno, una
     # lectura de contenido, pausa de lectura; sin scroll ni escritura.
-    assert page.goto_calls == [(card.url, "load")]
-    assert page.wait_for_load_state_calls == ["load"]
+    assert page.goto_calls == [(card.url, "domcontentloaded")]
+    assert page.wait_for_load_state_calls == ["domcontentloaded"]
     assert brake.observe_calls == [(card.url, _TITLE)]
-    assert page.evaluate_calls == []
+    assert page.wheel_calls == []
     assert page.unknown_calls == []
     assert page.content_calls == 1
     assert len(sleeper.durations) == 1
@@ -1442,9 +1455,12 @@ def test_risk_and_blocked_errors_propagate_on_detail_open() -> None:
         _view_url("4100000001"),
         _view_url("4100000002"),
     ]
-    # El detalle frenado no llegó a leerse: ningún `content` tras ese `goto`.
+    # El HTML se leyó para detectar la señal, pero tras el freno no se desplaza
+    # ni se vuelve a leer para extraer el detalle.
     last_goto = max(index for index, event in enumerate(events) if event[0] == "goto")
-    assert "content" not in [event[0] for event in events[last_goto + 1 :]]
+    after = [event[0] for event in events[last_goto + 1 :]]
+    assert "wheel" not in after
+    assert after.count("content") == 1
     assert budget.offers_opened == 0  # el de entrada no se muta
 
     # Escenario 7, caso bloqueo previo: `RunBlockedError` al intentar abrir.
@@ -1469,7 +1485,8 @@ def test_risk_and_blocked_errors_propagate_on_detail_open() -> None:
     assert [u for u, _ in page_blocked.goto_calls if "/jobs/view/" in u] == [
         _view_url("4100000001")
     ]
-    assert page_blocked.content_calls == 1  # solo la lectura de la búsqueda
+    # Uno para la búsqueda y uno para detectar la señal en el detalle bloqueado.
+    assert page_blocked.content_calls == 2
     assert budget_blocked.offers_opened == 0
 
 

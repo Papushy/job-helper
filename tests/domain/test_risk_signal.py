@@ -40,6 +40,22 @@ def test_detect_risk_devuelve_sesion_cerrada_ante_la_redireccion_al_login() -> N
         assert detect_risk(url=url, title=title) == RiskSignal.SESSION_CLOSED
 
 
+def test_detect_risk_detecta_captcha_en_iframes_del_html() -> None:
+    url = "https://www.linkedin.com/jobs/search-results/?currentJobId=4495780546"
+    title = "Appian Lead Developer (m/f/d) | HYPO OOE | LinkedIn"
+    markers = (
+        "https://li.protechts.net/challenge?uc=scraping",
+        "https://cs.ns1p.net/u.html#check",
+        "https://merchantpool1.linkedin.com/?session_id=abc",
+        "https://www.google.com/recaptcha/enterprise/anchor",
+    )
+
+    assert detect_risk(url=url, title=title) is None
+    for marker in markers:
+        content = f'<iframe src="{marker}" title="Verificación"></iframe>'
+        assert detect_risk(url=url, title=title, content=content) == RiskSignal.CAPTCHA
+
+
 def test_detect_risk_no_devuelve_senal_ante_una_pagina_normal() -> None:
     pages = (
         ("https://www.linkedin.com/jobs/search/", "Empleos de Python | LinkedIn"),

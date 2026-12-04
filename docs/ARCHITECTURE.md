@@ -8,7 +8,7 @@ job-helper es un paquete Python (`src/job_helper/`) gestionado con uv. Tiene un 
 
 | Capa | Ruta | Qué va aquí |
 | --- | --- | --- |
-| Presentación | `notebooks/` (prevista) | Celdas delgadas: validan la entrada, llaman a un caso de uso a través de `job_helper.bootstrap` y muestran el resultado. No importan dominio ni infraestructura. |
+| Presentación | `notebooks/` | Celdas delgadas: validan la entrada, llaman a un caso de uso a través de `job_helper.bootstrap` y muestran el resultado o un mensaje sin detalles internos. No importan dominio ni infraestructura. |
 | Aplicación | `src/job_helper/application/` | Casos de uso, un caso por archivo, y puertos, un puerto por archivo. |
 | Dominio | `src/job_helper/domain/` | Modelos y reglas puras. No hacen entrada ni salida. |
 | Infraestructura | `src/job_helper/infrastructure/` | Adaptadores de cada tecnología, en tres subpaquetes: `browser/` (Playwright), `ai/` (LangChain, LangGraph, Mem0 y la API de OpenCode) y `storage/` (PyYAML y ficheros en `data/`). |
@@ -56,7 +56,7 @@ def build_daily_shortlist(*, profile: ProfileSource, offers: OfferSource, ...):
   4. «Sin Playwright fuera de browser» (`forbidden`): `domain`, `application`, `ai`, `storage` y `shared`.
   5. «Sin PyYAML fuera de storage» (`forbidden`): `domain`, `application`, `browser`, `ai` y `shared`.
 - `job_helper.bootstrap` no figura como origen en ningún contrato.
-- El notebook no es un paquete Python: import-linter no lo analiza, y sus imports se revisan a mano.
+- El notebook no es un paquete Python: import-linter no lo analiza, y sus imports se revisan a mano. Ruff sí revisa y formatea el notebook.
 - No hay integración continua: las fronteras se comprueban en local.
 
 ## Errores
@@ -65,7 +65,8 @@ def build_daily_shortlist(*, profile: ProfileSource, offers: OfferSource, ...):
 - Los errores de dominio se nombran en el catálogo de `src/job_helper/shared/errors.py`. `Kind` tiene solo `VALIDATION`, `NOT_FOUND` y `CONFLICT`.
 - Los errores técnicos viven en la capa que los produce, conservan la causa en `__cause__` y no incluyen la clave de la API, el texto del perfil, la descripción de una oferta, la cookie ni detalles internos. Excepción: la memoria semántica relanza sus errores con `from None`, sin causa encadenada, para que la traza no exponga la clave (RNF-02).
 - Los errores de la aplicación del freno de ejecuciones, `RunBlockedError` y `RiskDetectedError`, no entran en el catálogo.
-- El notebook muestra el mensaje del error de dominio. Un error técnico se muestra sin detalles internos.
+- `DailyShortlistError`, de la composición `job_helper.bootstrap`, tampoco entra en el catálogo. Lleva `message`, un texto seguro para mostrar, y es el único error que ve el notebook.
+- El notebook muestra el `message` de `DailyShortlistError`: el mensaje de un error de dominio o del freno, o un texto genérico si el error es técnico. No imprime trazas ni la causa de un error técnico.
 
 ## Decisiones vigentes
 
@@ -73,4 +74,7 @@ def build_daily_shortlist(*, profile: ProfileSource, offers: OfferSource, ...):
 - Las fronteras se comprueban en local con `uv run lint-imports`, sin integración continua.
 - El dominio usa pydantic para sus modelos, sin entrada ni salida y sin Playwright, LangChain, LangGraph ni Jupyter.
 - El catálogo de errores vive en `shared`, y `shared` no importa otras capas.
-- `job_helper.bootstrap` importa `infrastructure/ai`, `infrastructure/storage` y `infrastructure/browser/linkedin_jobs`, pero no Playwright: la página llega por parámetro.
+- `job_helper.bootstrap` ofrece dos entradas: `list_daily_shortlist`, para el notebook, y `build_daily_shortlist_service`, para scripts.
+- `list_daily_shortlist` abre y cierra Chrome con `infrastructure/browser/chrome_session`. Ninguno de los dos módulos importa Playwright directamente; `chrome_session` lo carga al importarse.
+- `build_daily_shortlist_service` recibe la página ya abierta. `list_daily_shortlist` la obtiene de `chrome_session`.
+- Ambas entradas importan `infrastructure/ai`, `infrastructure/storage` y `infrastructure/browser/linkedin_jobs`.
