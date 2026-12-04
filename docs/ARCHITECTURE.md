@@ -1,172 +1,76 @@
-# Mapa de capas
+# Arquitectura
 
-Estas rutas son la única referencia válida para ubicar archivos. El mapa se adapta al árbol que ya hay; no reorganiza carpetas. Objetivo, alcance y principios del proyecto: [docs/CONSTITUTION.md](CONSTITUTION.md).
+Estas rutas son la única referencia para ubicar archivos. Objetivo, alcance y principios: [docs/CONSTITUTION.md](CONSTITUTION.md).
 
-job-helper es un paquete Python (`src/job_helper/`) gestionado con uv. La interfaz prevista es un notebook de Jupyter. Las piezas marcadas como «prevista» llegan en issues posteriores; su ruta ya está fijada aquí.
+job-helper es un paquete Python (`src/job_helper/`) gestionado con uv. Tiene un solo módulo, `job_helper`, y se organiza solo por capa.
 
-## Mapa de capas
+## Capas y rutas
 
-| Rol | Ruta o glob | Notas |
+| Capa | Ruta | Qué va aquí |
 | --- | --- | --- |
-| Presentación | `notebooks/` | Prevista: `notebooks/daily.ipynb`. Llama a los casos de uso a través de `job_helper.bootstrap`; no importa dominio ni infraestructura. |
-| Aplicación | `src/job_helper/application/` | Casos de uso y puertos. `build_daily_shortlist.py`: caso de uso `build_daily_shortlist` y su `BuildDailyShortlistCommand`. `profile_source.py`: puerto `ProfileSource`, el texto del perfil. `criteria_source.py`: puerto `CriteriaSource`, los criterios como `Criteria`. `offer_state_store.py`: puerto `OfferStateStore`, con `load_known_ids`, `mark_state`, `mark_rejected` y `mark_applied`. `semantic_memory.py`: puerto `SemanticMemory`, con `remember_profile` y `remember_offer`, y `OfferMemory`, que no tiene campo de contacto. `browser_session.py`: puerto `BrowserSession` y su error técnico `BrowserSessionError`. `run_blocker.py`: puerto `RunBlocker`. `run_log_writer.py`: `PageVisit`, `RunLogEntry` y puerto `RunLogWriter`. `run_brake.py`: el freno `RunBrake`, su fábrica `build_run_brake` y los errores `RunBlockedError` y `RiskDetectedError`. `offer_source.py`: puerto `OfferSource`, la fuente de ofertas recolectadas de solo lectura; lo satisface `LinkedInJobSearch` de forma estructural. Puerto previsto: `ProfileSummarizer`. |
-| Dominio | `src/job_helper/domain/` | Conceptos y reglas: `JobOffer`, criterios, filtro de exclusión, deduplicación, `VolumeBudget` con límites duros, construcción de URLs de búsqueda (`search_url`), extracción de tarjetas mínimas de oferta (`job_card`), extracción del detalle de oferta (`offer_detail`), `human_pacer` (cálculo de pausas), `session_policy` (veredicto de la sesión de LinkedIn), `risk_signal` (detección de señales de riesgo), `seniority` (enumeración `Seniority`), `profile_terms` (`parse_profile_terms`, términos del perfil), `offer_state` (enumeración `OfferState`), `fit_score` (`score_offer` y `FitScore`, puntuación determinista en seis subpuntuaciones) y `shortlist` (`select_shortlist`, `Shortlist`, `ScoredOffer` y `SHORTLIST_SIZE`). |
-| Infraestructura | `src/job_helper/infrastructure/` | `browser/`: `chrome_session.py` es el adaptador de Chrome del puerto `BrowserSession`, por CDP con Playwright; `linkedin_jobs.py` es el adaptador de solo lectura que recolecta tarjetas y detalle de oferta sobre una página de Playwright; `port_lease.py` arrienda el puerto local de depuración y su fichero en `data/`; `sleep.py` hace el `time.sleep` real. `ai/`: `offer_state.py`, `SqliteOfferStateStore`, implementa `OfferStateStore` sobre el `SqliteStore` de LangGraph, en `data/offer-state.sqlite`; `semantic_memory.py` tiene `AiSettings`, `Mem0SemanticMemory` y `build_mem0_memory`: Mem0 con la API de OpenCode para el chat y los embeddings, Qdrant en `127.0.0.1:6334`, historial en `data/mem0_history.db` y telemetría desactivada. `storage/`: `criteria.py` lee el YAML de criterios y devuelve `Criteria`, y `FileCriteriaSource` lo expone como `CriteriaSource`; `profile.py` tiene `FileProfileSource` y `ProfileLoadError`; `run_block.py` escribe y consulta el fichero de bloqueo de ejecuciones en `data/`; `run_log.py` añade una línea JSON por ejecución terminada al log de `data/`. |
-| Shared | `src/job_helper/shared/` | Catálogo y fábrica en `errors.py`. No importa dominio, aplicación ni infraestructura. |
-| Platform | Sin carpeta | Se crea `src/job_helper/platform/` si hace falta. |
-| Raíz de composición | `src/job_helper/bootstrap/` (paquete `job_helper.bootstrap`) | Único sitio donde se crean las dependencias concretas. `daily_shortlist.py` tiene `build_daily_shortlist_service`, que recibe la página, las rutas y los ajustes de la API por parámetro y no lee `.env` ni el entorno. `job_helper.composition` ya no existe. |
-| Pruebas | `tests/` | Suite actual: `tests/test_package.py`, `tests/test_local_templates.py`, `tests/test_dependencies.py`, `tests/test_import_linter.py`, `tests/domain/`, `tests/application/`, `tests/shared/` y `tests/infrastructure/`. Las pruebas del cargador, la sesión de Chrome (incluido `new_page`), el arrendamiento del puerto, el adaptador de recolección —tarjetas y apertura de detalle— y los adaptadores de fichero del freno están en `tests/infrastructure/`; las de la política de sesión, la detección de riesgo, la construcción de URLs, la extracción de tarjetas y la extracción del detalle, en `tests/domain/`; las del freno con *fakes* en memoria y reloj falso y la satisfacción estructural de `OfferSource`, en `tests/application/`. Las de la shortlist están en `tests/domain/` (puntuación, selección, términos del perfil, `seniority` y estado), en `tests/application/test_build_daily_shortlist.py`, en `tests/infrastructure/` (estado en SQLite, memoria con un doble de Mem0, perfil y criterios) y en `tests/test_bootstrap.py`. Los HTML de LinkedIn guardados como *fixtures* de la recolección están en `tests/fixtures/`; los de detalle de oferta son ficticios, con nombres y datos inventados; las pruebas no usan red, LinkedIn real, la API de OpenCode ni Qdrant real. |
-| Plantillas locales | `profile.example.md`, `criteria.example.yaml` | Raíz del repositorio, fuera de las capas. Texto de ejemplo con datos ficticios. `criteria.example.yaml` trae `accepted_languages` en el primer nivel, `modality` en cada búsqueda (un texto en la primera, una lista en la segunda), `exclusions.required_languages` vacío y `preferences.desired_seniority: mid`. `profile.md` y `criteria.yaml` no se versionan. |
-| Herramientas locales | `.langfuse/`, `.mem0/`, `.docs-rag/`, `.opencode/`, `.agents/`, `apm_modules/`, `.env`, `.delivery-workflow.yml` | delivery-workflow 3.0.1, sus skills, el RAG local de documentación y el monitoreo local de Langfuse v4.90.0. `.mem0/docker-compose.yml` levanta el Qdrant de la memoria semántica en `127.0.0.1:6334`, con datos en `data/mem0-qdrant`. Fuera de las capas; no son código del proyecto. Todo queda ignorado por git salvo `.delivery-workflow.yml`, versionada con `mode: simple`, y `.mem0/`, versionada. |
+| Presentación | `notebooks/` (prevista) | Celdas delgadas: validan la entrada, llaman a un caso de uso a través de `job_helper.bootstrap` y muestran el resultado. No importan dominio ni infraestructura. |
+| Aplicación | `src/job_helper/application/` | Casos de uso, un caso por archivo, y puertos, un puerto por archivo. |
+| Dominio | `src/job_helper/domain/` | Modelos y reglas puras. No hacen entrada ni salida. |
+| Infraestructura | `src/job_helper/infrastructure/` | Adaptadores de cada tecnología, en tres subpaquetes: `browser/` (Playwright), `ai/` (LangChain, LangGraph, Mem0 y la API de OpenCode) y `storage/` (PyYAML y ficheros en `data/`). |
+| Shared | `src/job_helper/shared/` | Catálogo y fábrica de errores de dominio en `errors.py`. No importa las otras capas. |
+| Composición | `src/job_helper/bootstrap/` | Único sitio donde se crean las dependencias concretas. Recibe la configuración por parámetro y no lee `.env` ni el entorno. |
+| Pruebas | `tests/` | Espejan las capas: `tests/domain/`, `tests/application/`, `tests/infrastructure/` y `tests/shared/`, más las pruebas de paquete, bootstrap y fronteras en la raíz de `tests/`. No usan red ni servicios reales. |
 
-## Módulos
+Fuera de las capas, en la raíz: las plantillas `profile.example.md` y `criteria.example.yaml`, con datos ficticios (`profile.md` y `criteria.yaml` no se versionan), y las herramientas locales (`.langfuse/`, `.mem0/`, `.docs-rag/`, `.opencode/`, `.agents/`, `apm_modules/`, `.env` y `.delivery-workflow.yml`). No son código del proyecto.
 
-- Cómo se reconoce un módulo: el proyecto tiene un solo módulo, `job_helper`.
-- API pública: los tipos y funciones de cada archivo de `src/job_helper/domain/` y de `src/job_helper/shared/`. Cada nombre se importa desde su archivo.
+## Ubicar un archivo nuevo
 
-Los modelos del dominio son modelos de pydantic: heredan `DomainModel` de `src/job_helper/domain/model.py`, con `frozen=True` y `extra="forbid"`. Se construyen con campos con nombre y rechazan un campo que no declaran. `Modality` es una enumeración. El dominio no hace entrada ni salida.
+1. Elige la capa por lo que hace el archivo: una regla de negocio pura va al dominio; un caso de uso o un puerto, a la aplicación; un adaptador, a su subpaquete de `infrastructure/`; el cableado, a `bootstrap`.
+2. Comprueba que el import no rompe ningún contrato de la sección de fronteras.
+3. Nombra el archivo en `snake_case.py`, según PEP 8.
+4. Nombra los casos de uso y las funciones con el verbo y el sustantivo del negocio, como `build_daily_shortlist` o `exclude_offer`. El verbo de lectura de la configuración local es `load`: se carga, no se consulta.
 
-| Archivo | Qué hace |
-| --- | --- |
-| `src/job_helper/shared/errors.py` | Catálogo y fábrica. `Kind` es una enumeración (`VALIDATION`, `NOT_FOUND`, `CONFLICT`). `ReasonSpec` es un modelo de pydantic con `frozen=True` y `extra="forbid"`. `DomainError` es una excepción. `REASONS` tiene la razón `weights_sum`, de tipo `Kind.VALIDATION`, con el mensaje `Los pesos de la rúbrica no suman 100.` `domain_error` arma el código `etiqueta.razón`, parte la etiqueta por el primer punto en entidad y campo, y deja el campo vacío si no hay punto. Con causa, guarda `cause` y `__cause__`. `fail` lanza ese error. |
-| `src/job_helper/domain/model.py` | `DomainModel`: `ConfigDict(frozen=True, extra="forbid")`. Los modelos del dominio heredan esta base. |
-| `src/job_helper/domain/modality.py` | `Modality`: `remote`, `hybrid`, `onsite`, `unknown`. |
-| `src/job_helper/domain/job_offer.py` | `JobOffer`: ID de LinkedIn, título, empresa, modalidad y URL. Ubicación, descripción, contacto de contratación (`hiring_contact`), `AnnualSalary`, seniority, tipo de contrato y sector pueden faltar. En el salario, mínimo y máximo pueden faltar por separado. |
-| `src/job_helper/domain/criteria.py` | `Search`, `Limits`, `SalaryPreference`, `CompanySize`, `Preferences`, `Exclusions`, `Rubric`, `Rules` y `Criteria`, con `accepted_languages`. `Search.modalities` es una tupla de `Modality`. `Rubric` llama a `fail("rubric", "weights_sum")` cuando los seis pesos no suman 100. |
-| `src/job_helper/domain/text_match.py` | `normalize` aplica NFD, quita las marcas `Mn` y hace `casefold`. `contains_term` exige que el carácter anterior y el posterior falten o no sean letra ni número Unicode. Un término que queda vacío no coincide. |
-| `src/job_helper/domain/languages.py` | `LANGUAGE_NAMES` y `mentions_unaccepted_language`. Un nombre del diccionario que coincide con un idioma aceptado marca ese idioma, y el resto de sus nombres quedan aceptados. |
-| `src/job_helper/domain/exclusion.py` | `exclude_offer` devuelve `ExclusionDecision`. El orden es `title_words` (título), `description_words` (descripción), `technologies` (título y descripción), `seniority`, `companies`, `sectors`, `contract_types` (cada uno su campo), `language`, `modality` y `salary`. Gana la primera coincidencia. `language` mira `accepted_languages` en el título y, si hay texto, en la descripción. `modality` descarta `onsite` o `hybrid` cuando `contains_term` no encuentra ninguna ciudad de `preferences.locations` en la ubicación, vacía si falta. `salary` descarta cuando hay máximo y es menor que `preferences.salary.minimum`. Sin coincidencia, `discarded` es falso y `rule` queda vacío. El filtro no lee `exclusions.required_languages`. |
-| `src/job_helper/domain/deduplication.py` | `deduplicate_offers` conserva la primera oferta de cada ID de LinkedIn que no esté en los IDs vistos. Mantiene el orden, devuelve una tupla y no modifica el conjunto recibido. |
-| `src/job_helper/domain/search_url.py` | Construcción de URLs de búsqueda de LinkedIn como regla pura. `LINKEDIN_JOBS_SEARCH_URL` es `https://www.linkedin.com/jobs/search/`. `build_search_url(search)` produce una URL con los parámetros en orden fijo `keywords`, `location`, `f_TPR` y `f_WT`, codificados y sin los vacíos: `keywords` une `roles` con ` OR `, `location` une `locations` con ` OR `, `f_TPR` es `posted_within` sin el prefijo `F_TPR_PREFIX` (`f_TPR=`) y `f_WT` une con `,` los códigos de `F_WT_CODES` (`onsite` `1`, `remote` `2`, `hybrid` `3`) en ese orden, sin repetidos y sin `unknown`. La base pierde su consulta y su fragmento. `accepted_languages`, `preferences`, `exclusions`, `rubric`, `rules` y `limits` no entran en la URL. `build_search_urls(criteria)` devuelve una URL por `Search`, en orden y sin duplicados exactos; no usa `limits`. Solo importa la biblioteca estándar y `job_helper.domain`. |
-| `src/job_helper/domain/job_card.py` | Extracción de tarjetas mínimas de oferta como regla pura. `linkedin_id_from_url` saca `<id>` de un enlace `/jobs/view/<id>` (los caracteres hasta `/`, `?`, `#` o espacio); acepta enlaces relativos y `http`/`https` con o sin `www`; `None`, vacío, `#` u otro esquema (`javascript:`, `mailto:`) devuelven `None`. `jobs_view_url` arma la URL canónica con `LINKEDIN_JOBS_VIEW_URL`. `extract_job_cards(html)` construye un árbol propio con `html.parser.HTMLParser` y devuelve las tarjetas en orden del documento, deduplicadas con `deduplicate_offers` y `seen_ids` vacío. Una tarjeta es un `li`, `article`, `div` o `section` que contiene un enlace `/jobs/view/<id>`, el más interno; no se exige ninguna clase CSS de LinkedIn. Del texto visible en orden del DOM, con espacios colapsados, se ignoran `script`, `style`, `noscript`, `aria-hidden`, `hidden`, `display:none` y `type=hidden`: `title` es la primera línea dentro del enlace `/jobs/view/<id>` (si no hay, la primera de la tarjeta), `company` la primera fuera de enlace distinta del título (`""` si no hay) y `location` la siguiente distinta de ambas (`None` si no hay). `modality` es `unknown`. Sin id se descarta la tarjeta; HTML sin tarjetas devuelve una tupla vacía. Solo importa la biblioteca estándar y `job_helper.domain`. |
-| `src/job_helper/domain/offer_detail.py` | Extracción del detalle de oferta como regla pura. `OfferDetail` (`DomainModel`): `description` y `hiring_contact`, ambos `str | None` con defecto `None`, y `company_trust_signals` y `company_size`. `extract_offer_detail(html)` construye un árbol propio con `html.parser.HTMLParser` y devuelve el texto visible de dos secciones reconocidas por el texto de sus encabezados, sin clases CSS de LinkedIn: la descripción va del encabezado «Descripción» al siguiente encabezado de sección; `hiring_contact`, del encabezado «Conoce al equipo de contratación» al siguiente. Las señales de confianza y el tamaño de la empresa salen del texto visible fuera de esas dos secciones. Encabezado es `h1`–`h6` o `role=heading`; el texto se compara normalizado con `normalize`. Mismos criterios que la tarjeta: se ignoran `script`, `style`, `noscript`, `aria-hidden`, `hidden`, `display:none` y `type=hidden`; espacios colapsados y orden del DOM. Sin encabezado o sin texto visible antes del siguiente, el campo sale `None`. Solo importa la biblioteca estándar y `job_helper.domain`. |
-| `src/job_helper/domain/volume_budget.py` | `volume_budget` parte de cero y copia `max_searches`, `max_offers_opened` y `max_profiles_visited` de `Limits`, cada uno recortado entre 0 y su límite duro: `HARD_MAX_SEARCHES` 3, `HARD_MAX_OFFERS_OPENED` 30 y `HARD_MAX_PROFILES_VISITED` 3. No copia `fit_threshold`. Cada `record_search`, `record_offer_opened` y `record_profile_visited` devuelve otro presupuesto. La señal pasa a verdadero cuando la cuenta es mayor o igual que su máximo; pasada esa cuenta, la cuenta sigue subiendo y la señal sigue en verdadero. |
-| `src/job_helper/domain/human_pacer.py` | `startup_delay`, `between_steps_delay` y `reading_delay` calculan segundos. No duermen. Usan el `random` global del módulo (excepción a inyectar el azar por parámetro; los tests fijan la semilla). `startup_delay` es uniforme en `[3.0, 12.0]`. `between_steps_delay` con probabilidad `0.12` es uniforme en `[8.0, 25.0]` y, si no, en `[0.8, 3.0]`. `reading_delay` usa `1.0 + 0.04 * len(text) + U` con `U` en `[-0.3, 0.8]` y no baja de `0.5`. |
-| `src/job_helper/domain/session_policy.py` | Política de sesión de LinkedIn como regla pura. `LINKEDIN_SESSION_COOKIE` es `li_at` y `LOCAL_BIND_HOST` es `127.0.0.1`. `SessionVerdict` es una enumeración: `ACCEPTED`, `AUTOMATION_DETECTED` y `FIRST_LOGIN_REQUIRED`. `decide_session` recibe el indicador de automatización y los nombres de las cookies: con `webdriver` verdadero devuelve `AUTOMATION_DETECTED` aunque exista `li_at`; si no, devuelve `ACCEPTED` cuando `li_at` está entre los nombres y `FIRST_LOGIN_REQUIRED` cuando falta. Mira solo el nombre de la cookie, no su caducidad. Solo importa la biblioteca estándar. |
-| `src/job_helper/domain/risk_signal.py` | Detección de señales de riesgo como regla pura. `RiskSignal` es una enumeración: `CAPTCHA`, `UNUSUAL_ACTIVITY` y `SESSION_CLOSED`. `detect_risk` recibe URL y título, los compara en minúsculas (`casefold`) con los marcadores de módulo y devuelve la primera señal que coincide en el orden CAPTCHA, actividad inusual, sesión cerrada; sin coincidencia devuelve `None`. CAPTCHA: URL con `/checkpoint` o título con `captcha` o `checkpoint`. Actividad inusual: título con `unusual activity`, `restricted` o `suspicious activity`. Sesión cerrada: URL con `/login` o `/authwall`, o título con `sign in` o `inicia sesión`. Solo importa la biblioteca estándar. |
-| `src/job_helper/application/browser_session.py` | Puerto de sesión de navegador y su error técnico. `BrowserSession` es un `Protocol` comprobable en tiempo de ejecución con `start()`, `connect()`, `first_login()` y `close()`; los nombres no mencionan navegador ni tecnología de conexión y cualquier adaptador lo satisface de forma estructural. `BrowserSessionError` guarda `message`, el `hint` opcional y la causa en `__cause__`. Solo importa la biblioteca estándar. |
-| `src/job_helper/application/run_blocker.py` | Puerto del bloqueo persistente. `RunBlocker` es un `Protocol` comprobable en tiempo de ejecución con `blocked()` y `block(signal, when)`. No tiene método de desbloqueo: el levantamiento es manual. Solo importa la biblioteca estándar. |
-| `src/job_helper/application/run_log_writer.py` | Contrato del registro de ejecuciones. `PageVisit` (URL y fecha) y `RunLogEntry` (fechas de inicio y fin, páginas visitadas, los tres máximos de volumen, señal y resultado) son dataclasses congeladas con `slots`. `RunLogWriter` es un `Protocol` con `write(entry)`. Importa `RiskSignal` del dominio. |
-| `src/job_helper/application/run_brake.py` | El freno de ejecuciones; uno por ejecución. `build_run_brake` recibe los puertos `RunBlocker` y `RunLogWriter` y el reloj por parámetro (por defecto `utc_now`) y devuelve un `RunBrake`. `start(limits=...)` lanza `RunBlockedError` si `blocker.blocked()` y, si no, guarda la fecha de inicio y los tres máximos de volumen de `Limits`; `fit_threshold` no llega al log. `observe(url=..., title=...)` sanea la URL con `urlsplit`/`urlunsplit` (tira consulta y fragmento), registra la `PageVisit` y llama a `detect_risk`; con señal, bloquea con la señal y la fecha, escribe el log con `result` `stopped_by_risk` (valor de contrato) y lanza `RiskDetectedError`, que guarda `.signal`. `finish(result=...)` escribe el log con señal nula. `observe` o `finish` sin ejecución activa fallan con `RuntimeError` y no escriben ficheros. |
-| `src/job_helper/infrastructure/browser/chrome_session.py` | `ChromeSession`, adaptador de Chrome que satisface el puerto `BrowserSession` de forma estructural. Conserva lo específico de Chrome: el ejecutable por plataforma, las banderas `--remote-debugging-port` y `--user-data-dir` con el perfil dedicado `.job-helper/chrome-profile`, el lanzamiento con `subprocess` y la conexión `connect_over_cdp` con Playwright. `start()` delega el puerto en `LocalPortLease`, lanza Chrome como proceso normal, comprueba que sigue vivo y convierte el `OSError` del lanzamiento y el `PortLeaseError` en `BrowserSessionError`, sin dejar fichero de puerto. `connect()` evalúa `navigator.webdriver`, recoge los nombres de las cookies del contexto y llama a `decide_session`: el modo automatización se rechaza sin aviso y la falta de `li_at` pide usar el modo «primer login». `first_login()` abre Chrome visible con el mismo perfil, sin Playwright ni fichero de puerto, y termina cuando la persona cierra Chrome; no automatiza ningún paso del login. `close()` cierra la conexión CDP, detiene Playwright, termina Chrome y libera el arrendamiento; es idempotente y sirve en la ruta de error. `new_page()` devuelve una `Page` nueva de Playwright del contexto conectado; sin sesión conectada lanza `BrowserSessionError`; no cambia el puerto `BrowserSession` ni el arrendamiento. Recibe el lanzador del proceso, el selector de puerto, la fábrica de Playwright y la espera por parámetro; los tests los doblan. Playwright solo se importa aquí. |
-| `src/job_helper/infrastructure/browser/linkedin_jobs.py` | `LinkedInJobSearch`, adaptador de solo lectura sobre una página de Playwright tipada `Any`: el módulo no importa Playwright; satisface de forma estructural el puerto `OfferSource`. Recibe la página, el `sleeper` (`sleep` del paquete por defecto), `scroll_steps` (3), `scroll_pixels` (800), `wait_until` (`load`) y el script de scroll (`window.scrollBy`) por parámetro; los tests los doblan. `collect_cards(url, brake=...)` hace `goto`, espera la carga, llama a `brake.observe` con la URL y el título reales de la página antes de desplazar, duerme `startup_delay`, hace scroll en pasos con `page.evaluate` y pausas `between_steps_delay`, espera la carga de nuevo, lee el HTML una sola vez con `page.content()` y extrae con `extract_job_cards` sobre ese mismo texto, que también usa la pausa `reading_delay`. `open_offer(card, brake=...)` abre el detalle de `card.url`: `goto`, espera la carga, `brake.observe` con la URL y el título reales, un único `content()`, pausa `reading_delay` sobre ese texto y `extract_offer_detail`; devuelve la tarjeta con `description`, `hiring_contact`, `company_trust_signals` y `company_size` actualizados por `model_copy`. No toca el presupuesto: quien cuenta las aperturas es `collect_offers`. `collect_offers(urls, criteria=..., seen_ids=..., brake=..., budget=...)` recorta el presupuesto recibido a los límites duros 3/30/3 (negativos a 0), no abre una página si `search_limit_reached()`, cuenta `record_search` por página, deduplica con `deduplicate_offers` y `seen_ids` sin mutar el conjunto, aplica `exclude_offer` antes de abrir —la tarjeta excluida no se abre ni cuenta—, cuenta `record_offer_opened` solo tras una apertura completa y aplica `exclude_offer` de nuevo sobre la oferta enriquecida: la descartada por el segundo filtro conserva consumida su apertura; para al llegar a `offer_limit_reached()`. No llama a `record_profile_visited`. `RiskDetectedError`, `RunBlockedError` y los errores técnicos de la página se propagan sin silenciarse. Devuelve las ofertas enriquecidas que superan el filtro y el presupuesto actualizado; no persiste las ofertas. No escribe en la página, no hace clic, no inicia sesión ni visita perfiles. |
-| `src/job_helper/infrastructure/browser/port_lease.py` | `LocalPortLease` arrienda el puerto local de depuración. `reserve(launch)` elige por intento un puerto libre en el host (`127.0.0.1` por defecto), llama a `launch(port)` y reintenta con otro puerto si el arranque falla con `EADDRINUSE`; escribe el fichero del puerto solo tras el arranque confirmado y sobrescribe uno obsoleto. Cualquier otro fallo propaga tras borrar el fichero: no queda fichero que anuncie una sesión viva. Agotados los intentos (5 por defecto), libera y lanza `PortLeaseError` con la última causa. `release()` borra el fichero y olvida el puerto; es idempotente. Recibe el selector de puerto por parámetro; los tests lo doblan. No importa Playwright ni `storage/`. |
-| `src/job_helper/infrastructure/browser/sleep.py` | `sleep(seconds)` llama a `time.sleep`. No calcula duraciones. |
-| `src/job_helper/infrastructure/storage/criteria.py` | `load_criteria` lee el YAML de criterios y devuelve `Criteria`. La ruta por defecto es `criteria.yaml`. En cada búsqueda, `modality` (un texto o una lista) pasa a `modalities`. |
-| `src/job_helper/infrastructure/storage/run_block.py` | `FileRunBlocker`, adaptador que satisface el puerto `RunBlocker` de forma estructural. Ruta por defecto `data/run-block`. `blocked()` decide por la existencia del fichero (`os.path.lexists`), sin interpretar su contenido. `block(signal, when)` crea la carpeta padre y escribe `{"signal": ..., "blocked_at": <ISO 8601 UTC>}` con `os.open`, modo `0o600` y `O_NOFOLLOW`. Ningún método borra el fichero; el `OSError` de la escritura se propaga. No importa PyYAML, `browser/` ni `ai/`. |
-| `src/job_helper/infrastructure/storage/run_log.py` | `JsonRunLog`, adaptador que satisface el puerto `RunLogWriter` de forma estructural. Ruta por defecto `data/runs.jsonl`. `write(entry)` crea la carpeta padre y añade una línea JSON con las claves del contrato en orden fijo: `started_at`, `finished_at`, `pages` (cada una `url` y `visited_at`), `max_searches`, `max_offers_opened`, `max_profiles_visited`, `signal` (valor de la enumeración o `null`) y `result`; fechas en ISO 8601 UTC. Abre el fichero con `O_APPEND`, modo `0o600` y `O_NOFOLLOW`. No importa PyYAML, `browser/` ni `ai/`. |
+## Dependencias permitidas
 
-## Framework
+- Una capa puede importar de una inferior, nunca de una superior. El orden de más alta a más baja es `infrastructure`, `application`, `domain` y `shared`.
+- El dominio usa la biblioteca estándar, `job_helper.domain`, `job_helper.shared` y pydantic. Sus modelos heredan `DomainModel` de `src/job_helper/domain/model.py`, con `frozen=True` y `extra="forbid"`.
+- `shared` usa la biblioteca estándar y pydantic.
+- `human_pacer` usa el `random` global, una excepción documentada: los tests fijan la semilla.
+- Los adaptadores de Playwright se confinan en `browser/`. `linkedin_jobs.py` no importa Playwright: tipa la página como `Any` y la recibe por parámetro.
 
-| Ruta impuesta | Rol | Restricción |
-| --- | --- | --- |
-| `notebooks/*.ipynb` | Presentación | Celdas delgadas: validan la entrada, invocan un caso de uso y muestran el resultado. |
-| `src/job_helper/infrastructure/ai/` | Infraestructura | LangChain y LangGraph solo se importan aquí. Mem0 y el adaptador de la API de OpenCode también viven aquí. |
-| `src/job_helper/infrastructure/browser/` | Infraestructura | Playwright solo se importa aquí. |
-| `src/job_helper/infrastructure/storage/` | Infraestructura | PyYAML solo se importa aquí. |
+## Casos de uso
 
-## Intensidad y organización
-
-- Intensidad:
-  - `job_helper`: completa. El dominio tiene filtro de exclusión, deduplicación, presupuesto de volumen con límites duros, construcción de URLs de búsqueda, extracción de tarjetas de oferta, extracción del detalle de oferta, cálculo de pausas humanas, política de sesión, detección de señales de riesgo, lectura de términos del perfil, puntuación determinista y shortlist. En `src/job_helper/domain/`, además de la biblioteca estándar, solo se importa `job_helper.domain`, `job_helper.shared` y `pydantic`. `human_pacer` usa el `random` global (excepción documentada). En `src/job_helper/shared/`, además de la biblioteca estándar, se importa `pydantic`. `src/job_helper/domain/` declara la capa en su docstring.
-- Organización: solo por capa, dentro de `src/job_helper/`.
-- Nombres de archivo: `snake_case.py`, según PEP 8.
-- Unidades por archivo: un caso de uso por archivo; los puertos de la aplicación, un archivo por puerto.
-
-## Estilo de los casos de uso
-
-Funciones fábrica, el mismo estilo en todos los módulos (R-PAR-08). Cada caso de uso es una función que recibe los puertos y devuelve la función que ejecuta el caso de uso con su comando.
+Cada caso de uso es una función fábrica (R-PAR-08). Recibe sus puertos por parámetro y devuelve la función que ejecuta el caso con su comando:
 
 ```python
-def build_daily_shortlist(
-    *,
-    profile: ProfileSource,
-    criteria: CriteriaSource,
-    offers: OfferSource,
-    states: OfferStateStore,
-    memory: SemanticMemory,
-    new_brake: Callable[[], RunBrake],
-):
+def build_daily_shortlist(*, profile: ProfileSource, offers: OfferSource, ...):
     def execute(command: BuildDailyShortlistCommand) -> Shortlist: ...
 
     return execute
 ```
 
-## Vocabulario de operaciones
-
-Verbos del negocio con los que se nombran casos de uso, métodos, rutas y clientes de API (R-EST-09, R-EST-10). Antes de nombrar una operación, busca aquí su término; si no está, añádelo.
-
-- Verbo de lectura: `load` (la configuración local se carga, no se consulta).
-
-| Módulo | Operación | Qué significa en el negocio | Caso de uso y ruta |
-| --- | --- | --- | --- |
-| `job_helper` | excluir (`exclude`) | Descartar una oferta que incumple los criterios locales | `exclude_offer`, `src/job_helper/domain/exclusion.py` |
-| `job_helper` | deduplicar (`deduplicate`) | Conservar la primera oferta de cada ID de LinkedIn no visto | `deduplicate_offers`, `src/job_helper/domain/deduplication.py` |
-| `job_helper` | presupuestar volumen (`volume budget`) | Contar búsquedas, ofertas abiertas y perfiles visitados hasta su límite; los máximos se recortan a los límites duros 3, 30 y 3 | `volume_budget`, `src/job_helper/domain/volume_budget.py` |
-| `job_helper` | pausar (`pace`) | Calcular pausas de ritmo humano antes y entre pasos | `startup_delay`, `between_steps_delay`, `reading_delay`, `src/job_helper/domain/human_pacer.py` |
-| `job_helper` | decidir sesión (`decide session`) | Veredicto de la sesión de LinkedIn: aceptada, automatización detectada o primer login | `decide_session`, `src/job_helper/domain/session_policy.py` |
-| `job_helper` | cargar criterios (`load criteria`) | Leer el YAML local y devolver `Criteria` | `load_criteria`, `FileCriteriaSource.load`, `src/job_helper/infrastructure/storage/criteria.py` |
-| `job_helper` | leer perfil (`load profile`) | Leer el texto del perfil local en UTF-8 | `ProfileSource.load`, `FileProfileSource`, `src/job_helper/infrastructure/storage/profile.py` |
-| `job_helper` | arrendar puerto (`lease port`) | Reservar el puerto local de depuración y su fichero, y liberarlos | `LocalPortLease.reserve`, `LocalPortLease.release`, `src/job_helper/infrastructure/browser/port_lease.py` |
-| `job_helper` | sesión de navegador (`browser session`) | Arrancar, conectar, primer login manual y cerrar el navegador controlado | `BrowserSession.start`, `connect`, `first_login`, `close`, `src/job_helper/application/browser_session.py` |
-| `job_helper` | detectar riesgo (`detect risk`) | Clasificar una página de LinkedIn como CAPTCHA, actividad inusual o sesión cerrada | `detect_risk`, `src/job_helper/domain/risk_signal.py` |
-| `job_helper` | frenar ejecución (`brake run`) | Controlar una ejecución y pararla ante una señal de riesgo | `build_run_brake`, `RunBrake.start`, `observe`, `finish`, `src/job_helper/application/run_brake.py` |
-| `job_helper` | bloquear ejecución (`block run`) | Activar y consultar el bloqueo persistente; su levantamiento es manual | `RunBlocker.blocked`, `RunBlocker.block`, `FileRunBlocker`, `src/job_helper/application/run_blocker.py`, `src/job_helper/infrastructure/storage/run_block.py` |
-| `job_helper` | registrar ejecución (`log run`) | Dejar el registro único de una ejecución terminada con sus páginas, límites, señal y resultado | `RunLogWriter.write`, `JsonRunLog`, `src/job_helper/application/run_log_writer.py`, `src/job_helper/infrastructure/storage/run_log.py` |
-| `job_helper` | construir URL de búsqueda (`build search url`) | Construir la URL de búsqueda de LinkedIn desde los criterios locales, sin teclear en la página | `build_search_url`, `build_search_urls`, `src/job_helper/domain/search_url.py` |
-| `job_helper` | extraer tarjetas (`extract job cards`) | Sacar del HTML las tarjetas mínimas de oferta: id de LinkedIn, título, empresa y ubicación | `extract_job_cards`, `linkedin_id_from_url`, `src/job_helper/domain/job_card.py` |
-| `job_helper` | extraer detalle (`extract detail`) | Sacar del HTML de detalle el texto visible de la descripción y de la sección del equipo de contratación, por encabezados y sin clases CSS, y las señales de confianza y el tamaño de la empresa | `extract_offer_detail`, `src/job_helper/domain/offer_detail.py` |
-| `job_helper` | abrir oferta (`open offer`) | Visitar de solo lectura el detalle `/jobs/view/<id>` con freno y pausa de lectura, y devolver la oferta con descripción, contacto de contratación, señales de confianza y tamaño de la empresa, sin tocar el presupuesto | `LinkedInJobSearch.open_offer`, `src/job_helper/infrastructure/browser/linkedin_jobs.py` |
-| `job_helper` | recolectar ofertas (`collect offers`) | Abrir las páginas de búsqueda de solo lectura con freno y presupuesto de volumen, preseleccionar tarjetas con `exclude_offer`, abrir el detalle de las aptas contando cada apertura real y emitir las ofertas que superan el segundo filtro | `LinkedInJobSearch.collect_cards`, `LinkedInJobSearch.open_offer`, `LinkedInJobSearch.collect_offers`, `src/job_helper/infrastructure/browser/linkedin_jobs.py` |
-| `job_helper` | preseleccionar (`shortlist`) | Lista diaria de hasta cinco ofertas que mejor encajan con el perfil | `build_daily_shortlist`, `select_shortlist`, `src/job_helper/application/build_daily_shortlist.py`, `src/job_helper/domain/shortlist.py` |
-| `job_helper` | puntuar (`score`) | Puntuación determinista del encaje de una oferta con el perfil, en seis subpuntuaciones de 0 a 100 | `score_offer`, `FitScore`, `src/job_helper/domain/fit_score.py` |
-| `job_helper` | marcar estado (`mark state`) | Registrar el estado de una oferta: visto, rechazado o aplicado; los tres la excluyen del resumen diario | `OfferStateStore.mark_state`, `OfferStateStore.mark_rejected`, `OfferStateStore.mark_applied`, `OfferStateStore.load_known_ids`, `SqliteOfferStateStore`, `src/job_helper/application/offer_state_store.py`, `src/job_helper/infrastructure/ai/offer_state.py` |
-| `job_helper` | recordar (`remember`) | Guardar el perfil y cada oferta puntuada en la memoria semántica, sin contacto de contratación | `SemanticMemory.remember_profile`, `SemanticMemory.remember_offer`, `OfferMemory`, `Mem0SemanticMemory`, `src/job_helper/application/semantic_memory.py`, `src/job_helper/infrastructure/ai/semantic_memory.py` |
-
-## Errores de dominio
-
-- Cómo se entregan (excepciones o valores de error): excepciones, la forma natural de Python.
-- Dónde vive el catálogo: `src/job_helper/shared/errors.py`. `src/job_helper/domain/errors.py` deja de ser la ruta del catálogo. `REASONS` contiene `weights_sum`: `Kind.VALIDATION` y el mensaje `Los pesos de la rúbrica no suman 100.` El catálogo sigue teniendo solo `weights_sum`.
-- Error técnico de la carga: `CriteriaLoadError`, en `src/job_helper/infrastructure/storage/criteria.py`, con ruta, campo y causa.
-- Errores técnicos de la shortlist: `ProfileLoadError`, en `src/job_helper/infrastructure/storage/profile.py`, con ruta y causa; `AiSettingsError` y `SemanticMemoryError`, en `src/job_helper/infrastructure/ai/semantic_memory.py`. Ninguno incluye la clave de la API, el texto del perfil ni la descripción de la oferta.
-- Error técnico de la sesión de navegador: `BrowserSessionError`, en `src/job_helper/application/browser_session.py`, forma parte del contrato del puerto y lo lanza cualquier adaptador; conserva la causa en `__cause__` y su mensaje no incluye la cookie, el perfil ni detalles internos. El aviso de usar el modo «primer login» se reserva para la falta de `li_at`.
-- Error técnico del arrendamiento del puerto: `PortLeaseError`, en `src/job_helper/infrastructure/browser/port_lease.py`, conserva la última causa; el adaptador lo convierte en `BrowserSessionError`.
-- Errores de la aplicación del freno: `RunBlockedError` y `RiskDetectedError`, en `src/job_helper/application/run_brake.py`. Son excepciones de la aplicación y no entran en el catálogo de `shared/errors.py`. `RiskDetectedError` guarda la señal en `.signal`; el mensaje de `RunBlockedError` nombra el borrado manual, sin detalles internos ni secretos.
-- `kind` además de VALIDATION, NOT_FOUND y CONFLICT: ninguno.
-- Qué se hace fuera del dominio (protocolo, logs, trazabilidad): el notebook muestra el mensaje del error de dominio; un error técnico se muestra sin detalles internos ni secretos.
-
-Una sola forma en todos los módulos (R-ERR-05). Si no hay nada decidido, la natural del lenguaje.
-
 ## Verificación de fronteras
 
 - Herramienta: import-linter, dependencia de desarrollo, configurada en `[tool.importlinter]` de `pyproject.toml`.
-- Comando: `uv run lint-imports`.
-- Tabla: `root_package = "job_helper"` e `include_external_packages = true`. Sin `[tool.importlinter]` el comando termina con código 1 y escribe «Could not read any configuration».
+- Comando: `uv run lint-imports`. Sin esa sección, el comando termina con código 1.
+- Configuración: `root_package = "job_helper"` e `include_external_packages = true`.
+- Contratos en `pyproject.toml`:
+  1. «Capas de job_helper» (`layers`): `infrastructure`, `application`, `domain` y `shared`, de más alta a más baja.
+  2. «Independencia de adaptadores de infraestructura» (`independence`): `browser`, `ai` y `storage` no se importan entre sí.
+  3. «Sin LangChain ni LangGraph fuera de ai» (`forbidden`): `domain`, `application`, `browser`, `storage` y `shared`.
+  4. «Sin Playwright fuera de browser» (`forbidden`): `domain`, `application`, `ai`, `storage` y `shared`.
+  5. «Sin PyYAML fuera de storage» (`forbidden`): `domain`, `application`, `browser`, `ai` y `shared`.
+- `job_helper.bootstrap` no figura como origen en ningún contrato.
+- El notebook no es un paquete Python: import-linter no lo analiza, y sus imports se revisan a mano.
+- No hay integración continua: las fronteras se comprueban en local.
 
-`[[tool.importlinter.contracts]]` declara cinco contratos:
+## Errores
 
-1. **Capas de job_helper** (`layers`). De más alta a más baja: `job_helper.infrastructure`, `job_helper.application`, `job_helper.domain`, `job_helper.shared`. `job_helper.shared` es la capa más baja. Una capa superior puede importar de una inferior. Una inferior no importa de una superior.
-2. **Independencia de adaptadores de infraestructura** (`independence`). `job_helper.infrastructure.browser`, `job_helper.infrastructure.ai` y `job_helper.infrastructure.storage` no se importan entre sí.
-3. **Sin LangChain ni LangGraph fuera de ai** (`forbidden`). `job_helper.domain`, `job_helper.application`, `job_helper.infrastructure.browser`, `job_helper.infrastructure.storage` y `job_helper.shared` no importan `langchain` ni `langgraph`.
-4. **Sin Playwright fuera de browser** (`forbidden`). `job_helper.domain`, `job_helper.application`, `job_helper.infrastructure.ai`, `job_helper.infrastructure.storage` y `job_helper.shared` no importan `playwright`.
-5. **Sin PyYAML fuera de storage** (`forbidden`). `job_helper.domain`, `job_helper.application`, `job_helper.infrastructure.browser`, `job_helper.infrastructure.ai` y `job_helper.shared` no importan `yaml`.
+- Los errores se entregan como excepciones, la forma natural de Python.
+- Los errores de dominio se nombran en el catálogo de `src/job_helper/shared/errors.py`. `Kind` tiene solo `VALIDATION`, `NOT_FOUND` y `CONFLICT`.
+- Los errores técnicos viven en la capa que los produce, conservan la causa en `__cause__` y no incluyen la clave de la API, el texto del perfil, la descripción de una oferta, la cookie ni detalles internos.
+- Los errores de la aplicación del freno de ejecuciones, `RunBlockedError` y `RiskDetectedError`, no entran en el catálogo.
+- El notebook muestra el mensaje del error de dominio. Un error técnico se muestra sin detalles internos.
 
-`job_helper.bootstrap` no figura como origen en ninguno de los contratos: puede importar `job_helper.infrastructure.ai`, `job_helper.infrastructure.storage` y el módulo `job_helper.infrastructure.browser.linkedin_jobs`, que no importa Playwright.
+## Decisiones vigentes
 
-El notebook no es un paquete Python: import-linter no lo analiza y sus imports se revisan a mano con la checklist (R-AGT-06).
-
-Linter y formateador: Ruff (`uv run ruff check` y `uv run ruff format --check`). `ruff format` recorre `*.py`, `*.pyi`, `*.ipynb` y `*.md` (respeta `.gitignore`) y formatea los bloques Python del Markdown, incluido el ejemplo de este fichero.
-
-**R-EST-06 (DEF)** El proyecto DEBERÍA verificar en integración continua las reglas R-GEN-04, R-DOM-01, R-PRE-04, R-SHR-01 y R-EST-02 con una herramienta automática de análisis de dependencias del ecosistema del proyecto, configurada con contratos de capas y de importaciones prohibidas sobre las rutas del mapa.
-
-## Excepciones y decisiones
-
-Cualquier salto de un INV o desviación de un DEBERÍA se registra aquí.
-
-| Fecha | Regla | Decisión | Motivo |
-| --- | --- | --- | --- |
-| 2026-11-30 | R-AGT-07 | LangChain y LangGraph solo se importan en `src/job_helper/infrastructure/ai/`. | El dominio y la aplicación no dependen del proveedor de IA; el contrato «Sin LangChain ni LangGraph fuera de ai» lo comprueba. |
-| 2026-11-30 | R-EST-06 | Sin integración continua: las fronteras se comprueban en local con `uv run lint-imports`. | El proyecto no tiene CI. |
-| 2026-12-01 | R-DOM-01 | El dominio importa pydantic para sus modelos, sin entrada ni salida y sin Playwright, LangChain, LangGraph ni Jupyter. | Pydantic es la biblioteca de modelos del proyecto y los modelos que ya existen viven en el dominio. |
-| 2026-12-01 | R-SHR-02 | El catálogo, incluida la razón `weights_sum`, vive en shared, junto con la fábrica. Shared no importa otras capas. | El dominio importa el catálogo y la fábrica desde `job_helper.shared.errors`. |
-| 2026-12-03 | RNF-02 | `job_helper.bootstrap` importa `infrastructure/ai`, `infrastructure/storage` y `infrastructure/browser/linkedin_jobs` y no figura como origen en ningún contrato. | La raíz de composición crea las dependencias concretas, que viven en esas capas. Playwright sigue sin importarse en `bootstrap`: la página llega por parámetro. |
+- LangChain y LangGraph solo se importan en `src/job_helper/infrastructure/ai/`.
+- Las fronteras se comprueban en local con `uv run lint-imports`, sin integración continua.
+- El dominio usa pydantic para sus modelos, sin entrada ni salida y sin Playwright, LangChain, LangGraph ni Jupyter.
+- El catálogo de errores vive en `shared`, y `shared` no importa otras capas.
+- `job_helper.bootstrap` importa `infrastructure/ai`, `infrastructure/storage` y `infrastructure/browser/linkedin_jobs`, pero no Playwright: la página llega por parámetro.
