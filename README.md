@@ -1,6 +1,6 @@
 # job-helper
 
-job-helper es una ayuda personal para la búsqueda de empleo. Recoge ofertas de LinkedIn desde un Chrome controlado por CDP, las puntúa de forma determinista contra el perfil de la persona y le deja cada día una shortlist de hasta cinco ofertas. Guarda una memoria semántica con Mem0; sus embeddings usan la API de OpenCode en lugar del modelo local de Ollama que estaba previsto. Mem0 se llama sin inferencia: no extrae hechos ni usa el chat al guardar. El notebook de Jupyter está previsto y aún no existe. El paquete Python está en `src/job_helper/`, y las capas y sus fronteras están en `docs/ARCHITECTURE.md`.
+job-helper es una ayuda personal para la búsqueda de empleo. Recoge ofertas de LinkedIn desde un Chrome controlado por CDP, las puntúa de forma determinista contra el perfil de la persona y le deja cada día una shortlist de hasta cinco ofertas. Guarda una memoria semántica con Mem0; sus embeddings usan la API de OpenCode en lugar del modelo local de Ollama que estaba previsto. Mem0 se llama sin inferencia: no extrae hechos ni usa el chat al guardar. La forma normal de listar las ofertas es el notebook `notebooks/daily_shortlist.ipynb`, de Jupyter. El paquete Python está en `src/job_helper/`, y las capas y sus fronteras están en `docs/ARCHITECTURE.md`.
 
 ## Inicio rápido
 
@@ -44,7 +44,7 @@ job-helper es una ayuda personal para la búsqueda de empleo. Recoge ofertas de 
    uv run lint-imports
    ```
 
-7. Ejecuta la shortlist diaria. El ejemplo de la sección «Shortlist diaria» muestra el código completo.
+7. Abre el notebook de la shortlist diaria y ejecuta sus celdas en orden, como se describe en «Notebook de la shortlist diaria».
 
 ## Perfil y criterios
 
@@ -70,15 +70,31 @@ La recolección es de solo lectura. `build_search_urls`, en `job_helper.domain.s
 
 `LinkedInJobSearch`, en `job_helper.infrastructure.browser.linkedin_jobs`, satisface el puerto `OfferSource`. `collect_offers` aplica los límites duros: 3 búsquedas, 30 ofertas abiertas y 3 perfiles visitados. Una oferta excluida no se abre, y una oferta ya vista no se vuelve a abrir. No visita perfiles, no escribe en la página, no hace clic y no inicia sesión. `RiskDetectedError` y `RunBlockedError` se propagan sin silenciarse. La recolección no persiste nada.
 
+## Notebook de la shortlist diaria
+
+El notebook `notebooks/daily_shortlist.ipynb` es la forma normal de listar las cinco ofertas. Desde la raíz del proyecto, carga el `.env` en la misma terminal (paso 4 del inicio rápido) y arranca Jupyter:
+
+```bash
+uv run jupyter lab
+```
+
+Abre `notebooks/daily_shortlist.ipynb` y ejecuta las celdas en orden. La primera comprueba que existen `profile.md` y `criteria.yaml` en la raíz; si falta alguno, lo nombra. La segunda llama a `list_daily_shortlist`, de `job_helper.bootstrap`, que valida la configuración de la API de OpenCode, abre Chrome con la sesión de LinkedIn y la cierra al terminar, también si falla. La tercera muestra las ofertas con sus seis subpuntuaciones, su total y sus señales de confianza, o un mensaje si ninguna supera el umbral. Los errores conocidos se muestran con su mensaje; los técnicos, con un texto genérico y sin trazas.
+
+El notebook se guarda sin salidas, para que los títulos, las empresas y las URLs de las ofertas no entren en git. Ruff lo revisa y lo formatea; import-linter no lo analiza.
+
+La prueba de sesión cerrada puede dejar `data/run-block`. Mientras ese fichero exista, ninguna ejecución arranca. Para quitarlo, bórralo a mano, como se describe en «Freno de riesgo y log de ejecuciones».
+
 ## Shortlist diaria
 
 `build_daily_shortlist`, en `job_helper.application.build_daily_shortlist`, lee el perfil y los criterios, recolecta ofertas, puntúa cada una y devuelve como máximo cinco. Solo entran las ofertas con total igual o superior a `limits.fit_threshold`, ordenadas de mayor a menor total. Cada oferta muestra sus seis subpuntuaciones, su total y sus señales de confianza.
 
 La puntuación es determinista: no usa modelos ni azar. Seis subpuntuaciones de 0 a 100, con los pesos de `rubric` de `criteria.yaml`, forman el total: encaje del stack, nivel de seniority, modalidad y ubicación, salario, señales de confianza de la empresa y tamaño de empresa. Las exclusiones de `exclude_offer` son el único filtro duro; las señales y el tamaño pesan en el total, pero no excluyen una oferta.
 
-Cada ejecución marca como `visto` cada oferta que devuelve la recolección, pase o no el umbral. Las ofertas `visto`, `rechazado` o `aplicado` no se vuelven a abrir ni entran en el resumen. `OfferStateStore` tiene los atajos `mark_rejected` y `mark_applied`; hoy no hay CLI ni notebook que los llame.
+Cada ejecución marca como `visto` cada oferta que devuelve la recolección, pase o no el umbral. Las ofertas `visto`, `rechazado` o `aplicado` no se vuelven a abrir ni entran en el resumen. `OfferStateStore` tiene los atajos `mark_rejected` y `mark_applied`; hoy no hay CLI ni celda del notebook que los llame.
 
-El punto de entrada es `build_daily_shortlist_service`, en `job_helper.bootstrap`. Recibe la página de Chrome ya abierta, las rutas y los ajustes de la API. No lee `.env` ni el entorno. Quien llama abre y cierra la sesión:
+Para scripts, el punto de entrada es `build_daily_shortlist_service`, en `job_helper.bootstrap`. Recibe la página de Chrome ya abierta, las rutas y los ajustes de la API. No lee `.env` ni el entorno. Quien llama abre y cierra la sesión. El notebook no usa esta función: usa `list_daily_shortlist`, que abre y cierra Chrome por su cuenta y recibe el entorno por parámetro.
+
+Ejemplo para scripts:
 
 ```python
 from pathlib import Path

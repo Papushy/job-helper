@@ -1,10 +1,10 @@
 # System card
 
-Fecha: 2026-12-01 · Revisión: 2026-12-03.
+Fecha: 2026-12-01 · Revisión: 2026-12-04.
 
 ## Descripción del sistema
 
-Herramienta local en Python que abre un Chrome controlado por CDP, recoge ofertas de LinkedIn, aplica filtros deterministas y puntúa cada oferta con seis subpuntuaciones, sin modelos. Genera una lista diaria de hasta cinco ofertas y guarda una memoria semántica con Mem0, que usa la API de OpenCode para los embeddings; Mem0 se llama sin inferencia. El notebook está previsto, no implementado. Se ejecuta en el Mac de la persona; Langfuse y el Qdrant de la memoria corren en local.
+Herramienta local en Python que abre un Chrome controlado por CDP, recoge ofertas de LinkedIn, aplica filtros deterministas y puntúa cada oferta con seis subpuntuaciones, sin modelos. Genera una lista diaria de hasta cinco ofertas y guarda una memoria semántica con Mem0, que usa la API de OpenCode para los embeddings; Mem0 se llama sin inferencia. Se lista desde un notebook de Jupyter local o desde un script que usa la composición de `job_helper.bootstrap`. Se ejecuta en el Mac de la persona; Langfuse y el Qdrant de la memoria corren en local.
 
 No hay despliegue multiusuario ni servicio remoto: el sistema se ejecuta solo en el Mac de la persona que lo configura (`docs/CONSTITUTION.md`, «Alcance»).
 
