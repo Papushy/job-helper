@@ -108,6 +108,39 @@ def test_observe_frena_escribe_el_bloqueo_y_deja_log() -> None:
     assert clock.calls == 3
 
 
+def test_observe_frena_con_un_frame_de_challenge_y_no_guarda_su_url() -> None:
+    brake, blocker, writer, clock = _build_brake(
+        _STARTED_AT,
+        _VISITED_AT,
+        _FINISHED_AT,
+    )
+    brake.start(limits=_limits())
+    url = "https://www.linkedin.com/jobs/view/123"
+    frame_url = "https://li.protechts.net/challenge?uc=scraping&session=secreto"
+
+    with pytest.raises(RiskDetectedError) as exc_info:
+        brake.observe(url=url, title="Desarrollador Python", frame_urls=(frame_url,))
+
+    assert exc_info.value.signal is RiskSignal.CAPTCHA
+    assert frame_url not in str(exc_info.value)
+    assert blocker.block_calls == [(RiskSignal.CAPTCHA.value, _VISITED_AT)]
+    assert len(writer.entries) == 1
+    assert writer.entries[0].pages == (PageVisit(url=url, visited_at=_VISITED_AT),)
+    assert "secreto" not in repr(writer.entries[0])
+    assert clock.calls == 3
+
+
+def test_observe_sin_frame_urls_sigue_funcionando() -> None:
+    brake, blocker, writer, _ = _build_brake(_STARTED_AT, _VISITED_AT, _FINISHED_AT)
+    brake.start(limits=_limits())
+
+    brake.observe(url="https://www.linkedin.com/jobs/view/123", title="Python")
+    brake.finish(result="completed")
+
+    assert blocker.block_calls == []
+    assert writer.entries[0].result == "completed"
+
+
 def test_start_rechaza_la_ejecucion_con_bloqueo_presente() -> None:
     brake, blocker, writer, clock = _build_brake(blocked=True)
 

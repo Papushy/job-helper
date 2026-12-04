@@ -131,7 +131,7 @@ finally:
 
 ## Freno de riesgo y log de ejecuciones
 
-`detect_risk`, en `job_helper.domain.risk_signal`, clasifica una página por su URL, su título y su HTML, y devuelve `CAPTCHA`, `UNUSUAL_ACTIVITY`, `SESSION_CLOSED` o ninguna señal. Mirar el HTML detecta la verificación que LinkedIn sirve en iframes (`li.protechts.net`, `cs.ns1p.net`, `merchantpool1.linkedin.com`, `recaptcha`) mientras la URL y el título siguen siendo los de la oferta. `RunBrake`, en `job_helper.application.run_brake`, para la ejecución con `RiskDetectedError` ante una señal, escribe el bloqueo y deja el registro.
+`detect_risk`, en `job_helper.domain.risk_signal`, clasifica una página por su URL, su título, su HTML y las URLs de sus frames, y devuelve `CAPTCHA`, `UNUSUAL_ACTIVITY`, `SESSION_CLOSED` o ninguna señal. Mirar el HTML y las URLs de los frames detecta la verificación que LinkedIn sirve en iframes (`li.protechts.net`, `cs.ns1p.net`, `merchantpool1.linkedin.com`, `recaptcha/enterprise`) mientras la URL y el título siguen siendo los de la oferta. La recolección observa cada página tras la carga y otra vez tras el desplazamiento o la lectura, con contenido y frames frescos. `RunBrake`, en `job_helper.application.run_brake`, para la ejecución con `RiskDetectedError` ante una señal, escribe el bloqueo y deja el registro.
 
 El recolector desplaza la página con la rueda del ratón, no con JavaScript inyectado, y espera `domcontentloaded` con un plazo de 20 segundos. La pausa de lectura está acotada a 25 segundos aunque el HTML sea muy largo: un HTML completo de LinkedIn podía dejar la ejecución dormida durante horas.
 
