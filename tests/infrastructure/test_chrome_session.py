@@ -136,16 +136,20 @@ class PlaywrightDouble:
         webdriver: bool = False,
         cookies: list[dict[str, Any]] | None = None,
         connection_error: BaseException | None = None,
+        stop_error: BaseException | None = None,
     ) -> None:
         if cookies is None:
             cookies = [{"name": "li_at"}]
         self.context = ContextDouble(webdriver=webdriver, cookies=cookies)
         self.browser = BrowserDouble(self.context)
         self.chromium = ChromiumDouble(self.browser, connection_error)
+        self.stop_error = stop_error
         self.stop_calls = 0
 
     def stop(self) -> None:
         self.stop_calls += 1
+        if self.stop_error is not None:
+            raise self.stop_error
 
 
 @pytest.fixture(autouse=True)
@@ -507,3 +511,70 @@ def test_new_page_sin_sesion_conectada_da_browser_session_error(
 
     with pytest.raises(BrowserSessionError):
         session.new_page()
+
+
+def test_keep_open_no_termina_chrome_y_libera_el_puerto(tmp_path: Path) -> None:
+    process = ProcessDouble()
+    launcher = LauncherDouble([process])
+    playwright = PlaywrightDouble()
+    session = _make_session(
+        tmp_path,
+        launcher=launcher,
+        playwright=playwright,
+        port_picker=lambda _: 43111,
+    )
+    port_file = tmp_path / "data" / "chrome-port"
+    session.start()
+    session.connect()
+
+    session.keep_open()
+
+    assert playwright.stop_calls == 1
+    assert playwright.browser.close_calls == 0
+    assert process.terminate_calls == 0
+    assert process.wait_calls == 0
+    assert not port_file.exists()
+    with pytest.raises(BrowserSessionError):
+        session.new_page()
+
+
+def test_keep_open_traga_fallo_al_parar_playwright(tmp_path: Path) -> None:
+    process = ProcessDouble()
+    launcher = LauncherDouble([process])
+    playwright = PlaywrightDouble(stop_error=RuntimeError("detalle-interno-stop"))
+    session = _make_session(
+        tmp_path,
+        launcher=launcher,
+        playwright=playwright,
+        port_picker=lambda _: 43112,
+    )
+    port_file = tmp_path / "data" / "chrome-port"
+    session.start()
+    session.connect()
+
+    session.keep_open()
+
+    assert playwright.stop_calls == 1
+    assert process.terminate_calls == 0
+    assert process.wait_calls == 0
+    assert not port_file.exists()
+
+
+def test_keep_open_sin_sesion_no_falla(tmp_path: Path) -> None:
+    process = ProcessDouble()
+    launcher = LauncherDouble([process])
+    session = _make_session(
+        tmp_path,
+        launcher=launcher,
+        port_picker=lambda _: 43113,
+    )
+    port_file = tmp_path / "data" / "chrome-port"
+
+    session.keep_open()
+    session.start()
+    session.keep_open()
+    session.keep_open()
+
+    assert process.terminate_calls == 0
+    assert process.wait_calls == 0
+    assert not port_file.exists()

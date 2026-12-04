@@ -31,6 +31,12 @@ _GENERIC_MESSAGE = (
     "Revisa la configuración local y vuelve a intentarlo."
 )
 
+_RISK_RECOVERY_TEXT = (
+    " La verificación puede ser invisible y servirse en un iframe: "
+    "resuélvela en la ventana de Chrome que sigue abierta. "
+    "Después cierra Chrome, borra data/run-block y vuelve a ejecutar la celda."
+)
+
 _KNOWN_ERRORS: tuple[type[Exception], ...] = (
     DomainError,
     RunBlockedError,
@@ -60,8 +66,10 @@ def list_daily_shortlist(
     """Ejecuta la shortlist diaria con Chrome y devuelve la lista de ofertas.
 
     La configuración de OpenCode se valida antes de abrir Chrome. La sesión se
-    cierra siempre que se abrió. Un error conocido sale con su mensaje; uno
-    técnico sale con `_GENERIC_MESSAGE`, sin `__cause__` que muestre detalles.
+    cierra siempre que se abrió, salvo ante una señal de riesgo: entonces Chrome
+    queda abierto para que la persona resuelva la verificación. Un error
+    conocido sale con su mensaje; uno técnico sale con `_GENERIC_MESSAGE`, sin
+    `__cause__` que muestre detalles.
 
     El trabajo con Chrome corre en un hilo propio: la API síncrona de
     Playwright rechaza arrancar si el hilo tiene un loop de asyncio activo,
@@ -78,6 +86,8 @@ def list_daily_shortlist(
                 data_dir=data_dir,
             )
             return future.result()
+    except RiskDetectedError as error:
+        raise DailyShortlistError(str(error) + _RISK_RECOVERY_TEXT) from error
     except _KNOWN_ERRORS as error:
         raise DailyShortlistError(str(error)) from error
     except Exception as error:
@@ -91,8 +101,13 @@ def _run_with_chrome(
     criteria_path: Path,
     data_dir: Path,
 ) -> Shortlist:
-    """Abre la sesión de Chrome, ejecuta el caso de uso y la cierra."""
+    """Abre la sesión de Chrome, ejecuta el caso de uso y la cierra.
+
+    Ante una señal de riesgo deja Chrome abierto en la página de la señal; en
+    cualquier otro caso, lo cierra.
+    """
     session = ChromeSession()
+    keep_open = False
     try:
         session.start()
         session.connect()
@@ -105,8 +120,14 @@ def _run_with_chrome(
             ai=ai,
         )
         return daily(BuildDailyShortlistCommand())
+    except RiskDetectedError:
+        keep_open = True
+        raise
     finally:
-        session.close()
+        if keep_open:
+            session.keep_open()
+        else:
+            session.close()
 
 
 def first_login() -> None:

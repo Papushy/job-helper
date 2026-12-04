@@ -22,13 +22,9 @@ class RiskDetectedError(Exception):
     def __init__(self, signal: RiskSignal) -> None:
         self.signal = signal
         message = {
-            RiskSignal.CAPTCHA: (
-                "LinkedIn pidió verificación; resuélvela en la ventana y vuelve "
-                "a ejecutar."
-            ),
+            RiskSignal.CAPTCHA: "LinkedIn pidió verificación.",
             RiskSignal.UNUSUAL_ACTIVITY: (
-                "LinkedIn detectó actividad inusual; revisa la cuenta y vuelve "
-                "a ejecutar."
+                "LinkedIn detectó actividad inusual; revisa la cuenta."
             ),
             RiskSignal.SESSION_CLOSED: (
                 "La sesión de LinkedIn está cerrada; inicia sesión de nuevo."
