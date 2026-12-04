@@ -1,6 +1,6 @@
 # job-helper
 
-job-helper es una ayuda personal para la búsqueda de empleo. Recoge ofertas de LinkedIn desde un Chrome controlado por CDP, las puntúa de forma determinista contra el perfil de la persona y le deja cada día una shortlist de hasta cinco ofertas. Guarda una memoria semántica con Mem0; sus embeddings usan la API de OpenCode en lugar del modelo local de Ollama que estaba previsto. El chat queda configurado, pero el guardado no lo llama. El notebook de Jupyter está previsto y aún no existe. El paquete Python está en `src/job_helper/`, y las capas y sus fronteras están en `docs/ARCHITECTURE.md`.
+job-helper es una ayuda personal para la búsqueda de empleo. Recoge ofertas de LinkedIn desde un Chrome controlado por CDP, las puntúa de forma determinista contra el perfil de la persona y le deja cada día una shortlist de hasta cinco ofertas. Guarda una memoria semántica con Mem0; sus embeddings usan la API de OpenCode en lugar del modelo local de Ollama que estaba previsto. Mem0 se llama sin inferencia: no extrae hechos ni usa el chat al guardar. El notebook de Jupyter está previsto y aún no existe. El paquete Python está en `src/job_helper/`, y las capas y sus fronteras están en `docs/ARCHITECTURE.md`.
 
 ## Inicio rápido
 
@@ -119,16 +119,35 @@ El log es `data/runs.jsonl`: una línea JSON por ejecución con las fechas en UT
 `data/` está ignorado por git y contiene los datos locales de la shortlist:
 
 - `data/offer-state.sqlite`: el ID de LinkedIn, el estado de cada oferta (visto, rechazado o aplicado) y la fecha de marcado en UTC. No guarda descripciones.
-- `data/mem0-qdrant/`: los vectores de la memoria semántica, con el texto original del perfil y de cada oferta evaluada, y sus metadatos locales (ID de LinkedIn, empresa, URL y total de encaje). Qdrant escucha solo en `127.0.0.1:6334`. Mem0 no extrae hechos de esos textos.
+- `data/mem0-qdrant/`: los vectores de la memoria semántica, con el texto original del perfil y de cada oferta evaluada, y sus metadatos locales (ID de LinkedIn, empresa, URL y total de encaje). Qdrant escucha solo en `127.0.0.1:6334`. Mem0 no extrae hechos de esos textos. El almacenamiento de Qdrant lo fija `.mem0/docker-compose.yml` (`../data/mem0-qdrant`); solo la carpeta de Mem0 deriva de `data_dir`.
 - `data/mem0_history.db`: el historial de Mem0, con los mismos textos y metadatos.
 - `data/mem0/`: la configuración de Mem0. `MEM0_DIR` la fija a esta carpeta, y no a `~/.mem0/`.
 - `data/runs.jsonl` y `data/run-block`: el log de ejecuciones y el fichero de bloqueo.
 
 La API de OpenCode recibe el texto del perfil, el título y la descripción de cada oferta evaluada, para los embeddings. El chat no recibe ese texto al guardar, porque Mem0 se llama sin inferencia. El ID, la empresa, la URL y el total de encaje no se envían: se guardan como metadatos locales. El contacto de contratación (`hiring_contact`) no sale de la máquina: no entra en ningún texto enviado, en la memoria, en el estado, en los errores ni en los logs. La telemetría de Mem0 está desactivada en el código.
 
-Plazos: el texto original de cada oferta evaluada, en Qdrant y en el historial de Mem0, se conserva 30 días. El perfil en la memoria se reemplaza en cada ejecución. El estado de las ofertas, el log y el fichero de bloqueo se conservan hasta que la persona los borra a mano. No hay borrado automático.
+Plazos: cada oferta guardada lleva en sus metadatos locales `saved_at`, la fecha de guardado en UTC. Cuando la oferta cumple 30 días, queda bloqueada: su texto original y sus metadatos siguen en Qdrant y en el historial de Mem0, sin tratamiento ordinario ni acceso desde el flujo normal, solo a efectos de conservación. El bloqueo dura 5 años desde que la oferta cumple 30 días. Cumplido ese plazo, el borrado manual suprime el vector y las filas del historial de la oferta. El plazo de 5 años es una decisión de la persona como criterio general de prescripción de acciones personales; no es un dato del repositorio. El perfil en la memoria se reemplaza en cada ejecución. El estado de las ofertas, el log y el fichero de bloqueo se conservan hasta que la persona los borra a mano. No hay borrado automático.
 
-Para borrar la memoria entera, que es lo único que permite esta versión:
+El borrado de ofertas antiguas es una llamada que hace la persona; la shortlist no borra nada. Con el mismo patrón que la shortlist:
+
+```python
+from pathlib import Path
+
+from job_helper.application.purge_old_offers import PurgeOldOffersCommand
+from job_helper.bootstrap import build_purge_old_offers_service
+from job_helper.infrastructure.ai.semantic_memory import AiSettings
+
+purge = build_purge_old_offers_service(
+    data_dir=Path("data"),
+    ai=AiSettings.from_env(),
+)
+result = purge(PurgeOldOffersCommand())
+print(result.removed)
+```
+
+`removed` es el número de ofertas suprimidas. Las bloqueadas, las recientes, el perfil y las ofertas sin `saved_at` no cuentan ni se tocan. Las ofertas guardadas antes de esta versión no tienen `saved_at`, así que esta función no las suprime.
+
+Para borrar la memoria entera a mano:
 
 ```bash
 docker compose -f .mem0/docker-compose.yml down
@@ -147,7 +166,7 @@ El detalle de una oferta de LinkedIn puede nombrar a las personas de su equipo d
 - **Finalidad:** saber quién contrata antes de decidir si la persona busca o contacta ese perfil, en su propia búsqueda de empleo.
 - **Datos tratados:** nombre y cargo tal como aparecen en la sección pública «Conoce al equipo de contratación» de la oferta. La fuente es la oferta pública de LinkedIn; los datos no se obtienen del interesado.
 - **Base jurídica:** interés legítimo de la persona usuaria (art. 6.1.f RGPD), con el test de tres partes documentado en `docs/dpia.md`.
-- **Conservación:** el contacto de contratación solo vive en memoria durante la ejecución. No se escribe en disco, no sale de la máquina y no entra en la memoria semántica ni en el estado. El título y la descripción de la oferta, que pueden mencionar al equipo, sí se envían a la API de OpenCode; el ID, la empresa, la URL y el total se guardan como metadatos locales. Todo ello se guarda en Qdrant y en el historial local durante 30 días, con borrado manual según «Datos locales y borrado».
+- **Conservación:** el contacto de contratación solo vive en memoria durante la ejecución. No se escribe en disco, no sale de la máquina y no entra en la memoria semántica ni en el estado. El título y la descripción de la oferta, que pueden mencionar al equipo, sí se envían a la API de OpenCode; el ID, la empresa, la URL y el total se guardan como metadatos locales. Todo ello se guarda en Qdrant y en el historial local: a los 30 días se bloquea y, 5 años después, se suprime con el borrado manual según «Datos locales y borrado».
 - **Derechos:** acceso, rectificación, supresión, limitación, portabilidad y oposición. Se ejercen hablando directamente con la persona responsable del proyecto, que atiende la petición sin tratamiento adicional.
 - **Más información:** `docs/dpia.md` y `docs/CONSTITUTION.md`, sección «Datos personales».
 

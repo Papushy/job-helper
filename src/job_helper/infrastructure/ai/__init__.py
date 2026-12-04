@@ -1,5 +1,6 @@
 """Infraestructura de IA: memoria semántica con Mem0.
 
-Chat y embeddings van por la API de OpenCode. Los vectores se guardan en una
-instancia propia de Qdrant, separada del RAG.
+Los embeddings van por la API de OpenCode; Mem0 se llama sin inferencia y el
+chat no se usa. Los vectores se guardan en una instancia propia de Qdrant,
+separada del RAG.
 """

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol, runtime_checkable
 
 
@@ -31,3 +32,10 @@ class SemanticMemory(Protocol):
         ...
 
     def remember_offer(self, record: OfferMemory) -> None: ...
+
+    def forget_offers_saved_before(self, cutoff: datetime) -> int:
+        """Suprime las ofertas con `saved_at` anterior a `cutoff` y devuelve cuántas.
+
+        No toca el perfil. Las ofertas sin `saved_at` legible no se suprimen.
+        """
+        ...

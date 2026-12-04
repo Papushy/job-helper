@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field, fields
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -196,14 +197,24 @@ class FakeOfferStateStore:
 
 
 class FakeSemanticMemory:
-    def __init__(self, *, events: list[str], fail_on: str | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        events: list[str],
+        fail_on: str | None = None,
+        fail_profile: bool = False,
+    ) -> None:
         self.events = events
         self.fail_on = fail_on
+        self.fail_profile = fail_profile
         self.profiles: list[str] = []
         self.offers: list[OfferMemory] = []
+        self.forget_calls: list[datetime] = []
 
     def remember_profile(self, text: str) -> None:
         self.events.append("remember_profile")
+        if self.fail_profile:
+            raise RuntimeError("fallo ficticio del perfil")
         self.profiles.append(text)
 
     def remember_offer(self, record: OfferMemory) -> None:
@@ -211,6 +222,11 @@ class FakeSemanticMemory:
         if record.linkedin_id == self.fail_on:
             raise RuntimeError("fallo ficticio de la memoria")
         self.offers.append(record)
+
+    def forget_offers_saved_before(self, cutoff: datetime) -> int:
+        self.events.append("forget_offers_saved_before")
+        self.forget_calls.append(cutoff)
+        return 0
 
 
 class FakeRunBlocker:
@@ -513,11 +529,11 @@ def test_pipeline_runs_in_the_documented_order(
 
     assert events == [
         "collect",
-        "mark:1",
-        "mark:2",
         "remember_profile",
         "remember_offer:1",
+        "mark:1",
         "remember_offer:2",
+        "mark:2",
     ]
     assert [entry.result for entry in harness.log.entries] == ["completed"]
 
@@ -610,7 +626,35 @@ def test_risk_detected_blocks_the_next_run_and_logs_the_stop() -> None:
     assert [entry.result for entry in harness.log.entries] == ["stopped_by_risk"]
 
 
-def test_memory_failure_propagates_and_keeps_offers_already_marked(
+def test_fallo_de_mem0_no_marca_la_oferta_ni_las_siguientes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Escenario 3: Mem0 confirma la primera, falla con la segunda.
+
+    La primera queda `visto`; la segunda y la tercera no se marcan ni se guardan.
+    """
+    _fixed_scores(monkeypatch, {"1": 90, "2": 80, "3": 70})
+    events: list[str] = []
+    harness = Harness(
+        events=events,
+        offers=FakeOfferSource((_offer("1"), _offer("2"), _offer("3")), events=events),
+        states=FakeOfferStateStore(frozenset(), events=events),
+        memory=FakeSemanticMemory(events=events, fail_on="2"),
+    )
+
+    with pytest.raises(RuntimeError, match="fallo ficticio"):
+        harness.execute()
+
+    assert harness.states is not None
+    assert harness.memory is not None
+    assert [linkedin_id for linkedin_id, _ in harness.states.marks] == ["1"]
+    assert "remember_offer:3" not in events
+    assert "mark:3" not in events
+    assert harness.memory.offers and harness.memory.offers[0].linkedin_id == "1"
+    assert harness.log.entries == []
+
+
+def test_memory_failure_propagates_and_keeps_only_offers_saved_before(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _fixed_scores(monkeypatch, {"1": 90, "2": 80})
@@ -626,5 +670,51 @@ def test_memory_failure_propagates_and_keeps_offers_already_marked(
         harness.execute()
 
     assert harness.states is not None
-    assert [linkedin_id for linkedin_id, _ in harness.states.marks] == ["1", "2"]
+    assert [linkedin_id for linkedin_id, _ in harness.states.marks] == ["1"]
     assert harness.log.entries == []
+
+
+def test_fallo_del_perfil_no_marca_ninguna_oferta(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Escenario 4: si Mem0 falla al guardar el perfil, ninguna oferta se marca."""
+    _fixed_scores(monkeypatch, {"1": 90, "2": 80})
+    events: list[str] = []
+    harness = Harness(
+        events=events,
+        offers=FakeOfferSource((_offer("1"), _offer("2")), events=events),
+        states=FakeOfferStateStore(frozenset(), events=events),
+        memory=FakeSemanticMemory(events=events, fail_profile=True),
+    )
+
+    with pytest.raises(RuntimeError, match="fallo ficticio del perfil"):
+        harness.execute()
+
+    assert harness.states is not None
+    assert harness.memory is not None
+    assert harness.states.marks == []
+    assert harness.memory.offers == []
+    assert not any(event.startswith("remember_offer") for event in events)
+    assert not any(event.startswith("mark:") for event in events)
+
+
+def test_la_shortlist_no_llama_al_borrado(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Escenario 9 y RF-07: la shortlist escribe en la memoria y nunca la borra.
+
+    Hay ofertas que ya cumplen más de 30 días en la memoria; el caso de uso no
+    llama a `forget_offers_saved_before`.
+    """
+    _fixed_scores(monkeypatch, {"1": 90, "2": 80})
+    events: list[str] = []
+    harness = Harness(
+        events=events,
+        offers=FakeOfferSource((_offer("1"), _offer("2")), events=events),
+        states=FakeOfferStateStore(frozenset(), events=events),
+        memory=FakeSemanticMemory(events=events),
+    )
+
+    harness.execute()
+
+    assert harness.memory is not None
+    assert harness.memory.forget_calls == []
+    assert "forget_offers_saved_before" not in events

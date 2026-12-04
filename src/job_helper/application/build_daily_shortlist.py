@@ -57,9 +57,6 @@ def build_daily_shortlist(
         terms = parse_profile_terms(profile_text)
         scored = tuple(_score(offer, terms, loaded_criteria) for offer in collected)
 
-        for offer in collected:
-            states.mark_state(offer.linkedin_id, OfferState.VISTO)
-
         memory.remember_profile(profile_text)
         for offer, entry in zip(collected, scored, strict=True):
             memory.remember_offer(
@@ -72,6 +69,7 @@ def build_daily_shortlist(
                     total=entry.fit.total,
                 )
             )
+            states.mark_state(offer.linkedin_id, OfferState.VISTO)
 
         brake.finish(result="completed")
         return select_shortlist(scored, loaded_criteria.limits)
