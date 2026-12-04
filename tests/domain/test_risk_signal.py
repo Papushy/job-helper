@@ -56,6 +56,39 @@ def test_detect_risk_detecta_captcha_en_iframes_del_html() -> None:
         assert detect_risk(url=url, title=title, content=content) == RiskSignal.CAPTCHA
 
 
+def test_detect_risk_devuelve_captcha_ante_un_marcador_en_la_url_de_un_frame() -> None:
+    url = "https://www.linkedin.com/jobs/view/4495780546"
+    title = "Appian Lead Developer | LinkedIn"
+    frame_urls = (
+        "https://li.protechts.net/challenge?uc=scraping",
+        "https://www.linkedin.com/jobs/view/4495780546",
+    )
+
+    assert detect_risk(url=url, title=title, frame_urls=frame_urls) == (
+        RiskSignal.CAPTCHA
+    )
+    assert detect_risk(
+        url=url,
+        title=title,
+        frame_urls=("https://cs.ns1p.net/u.html#check",),
+    ) == (RiskSignal.CAPTCHA)
+
+
+def test_detect_risk_ignora_frames_sin_marcador_y_sin_url() -> None:
+    url = "https://www.linkedin.com/jobs/view/4495780546"
+    title = "Appian Lead Developer | LinkedIn"
+
+    assert detect_risk(url=url, title=title, frame_urls=()) is None
+    assert (
+        detect_risk(
+            url=url,
+            title=title,
+            frame_urls=("https://www.linkedin.com/jobs/view/4495780546", ""),
+        )
+        is None
+    )
+
+
 def test_detect_risk_no_devuelve_senal_ante_una_pagina_normal() -> None:
     pages = (
         ("https://www.linkedin.com/jobs/search/", "Empleos de Python | LinkedIn"),

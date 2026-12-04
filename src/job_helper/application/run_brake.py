@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
 from urllib.parse import urlsplit, urlunsplit
 
@@ -78,8 +78,19 @@ class RunBrake:
         self._max_profiles_visited = limits.max_profiles_visited
         self._started = True
 
-    def observe(self, *, url: str, title: str, content: str = "") -> None:
-        """Registra una página y frena la ejecución si presenta riesgo."""
+    def observe(
+        self,
+        *,
+        url: str,
+        title: str,
+        content: str = "",
+        frame_urls: Iterable[str] = (),
+    ) -> None:
+        """Registra una página y frena la ejecución si presenta riesgo.
+
+        Las URLs de los frames solo se usan para detectar riesgo; no entran en
+        el registro de la ejecución.
+        """
         self._require_active_run()
         visited_at = self._clock()
         split_url = urlsplit(url)
@@ -88,7 +99,9 @@ class RunBrake:
         )
         self._pages.append(PageVisit(url=sanitized_url, visited_at=visited_at))
 
-        signal = detect_risk(url=url, title=title, content=content)
+        signal = detect_risk(
+            url=url, title=title, content=content, frame_urls=frame_urls
+        )
         if signal is None:
             return
 

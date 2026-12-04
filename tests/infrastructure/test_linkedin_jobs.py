@@ -20,7 +20,7 @@ import dataclasses
 import inspect
 import json
 import random
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -181,6 +181,13 @@ class MouseDouble:
         self._page.events.append(("wheel", delta_x, delta_y))
 
 
+class FrameDouble:
+    """Doble de Playwright `Frame`: solo expone la URL que lee el adaptador."""
+
+    def __init__(self, url: str) -> None:
+        self.url = url
+
+
 class PageDouble:
     """Doble de Playwright `Page`; sin red; método no permitido se registra."""
 
@@ -193,6 +200,7 @@ class PageDouble:
         contents: dict[str, str] | None = None,
         redirects: dict[str, str] | None = None,
         events: list[Event] | None = None,
+        frame_urls: tuple[str, ...] = (),
     ) -> None:
         self.unknown_calls: list[str] = []
         self.url = url
@@ -205,6 +213,7 @@ class PageDouble:
         self.wait_for_load_state_calls: list[str | None] = []
         self.wheel_calls: list[tuple[int, int]] = []
         self.mouse = MouseDouble(self)
+        self.frames: list[FrameDouble] = [FrameDouble(frame) for frame in frame_urls]
         self.content_calls = 0
         self.title_calls = 0
 
@@ -246,12 +255,23 @@ class BrakeDouble:
         error: BaseException | None = None,
     ) -> None:
         self.observe_calls: list[tuple[str, str]] = []
+        self.frame_urls_calls: list[tuple[str, ...]] = []
+        self.observed_contents: list[str] = []
         self.events = events if events is not None else []
         self._risky = risky
         self._error = error
 
-    def observe(self, *, url: str, title: str, content: str = "") -> None:
+    def observe(
+        self,
+        *,
+        url: str,
+        title: str,
+        content: str = "",
+        frame_urls: Iterable[str] = (),
+    ) -> None:
         self.observe_calls.append((url, title))
+        self.frame_urls_calls.append(tuple(frame_urls))
+        self.observed_contents.append(content)
         self.events.append(("observe", url, title))
         if self._error is not None:
             raise self._error
@@ -348,10 +368,17 @@ class DetailBlockingBrake(BrakeDouble):
         super().__init__(events=events)
         self.message = message
 
-    def observe(self, *, url: str, title: str, content: str = "") -> None:
+    def observe(
+        self,
+        *,
+        url: str,
+        title: str,
+        content: str = "",
+        frame_urls: Iterable[str] = (),
+    ) -> None:
         if "/jobs/view/" in url:
             raise RunBlockedError(self.message)
-        super().observe(url=url, title=title, content=content)
+        super().observe(url=url, title=title, content=content, frame_urls=frame_urls)
 
 
 class DetailFailingPage(PageDouble):
@@ -385,9 +412,9 @@ def test_collect_cards_goto_wait_and_scroll() -> None:
 
     assert page.goto_calls == [(_SEARCH_URL, "domcontentloaded")]
     assert page.wait_for_load_state_calls == ["domcontentloaded", "domcontentloaded"]
-    assert page.title_calls == 1
-    # Freno antes de scroll/extracción; URL real tras navegar; título de página.
-    assert brake.observe_calls == [(page.url, _TITLE)]
+    assert page.title_calls == 2
+    # Freno antes y después del scroll; URL real tras navegar; título de página.
+    assert brake.observe_calls == [(page.url, _TITLE), (page.url, _TITLE)]
     # Scroll con la rueda del ratón: eventos reales, sin JavaScript inyectado.
     assert page.wheel_calls == [(0, _SCROLL_PIXELS)] * _SCROLL_STEPS
     # `page.content()` para extraer; no se silencia nada.
@@ -526,8 +553,9 @@ def test_collect_cards_reads_page_html_once() -> None:
         _SEARCH_URL, brake=BrakeDouble()
     )
 
-    # El HTML se lee una sola vez y la pausa y la extracción usan ese texto.
-    assert page.content_calls == 1
+    # El HTML se lee dos veces: la primera alimenta la pausa y la extracción; la
+    # segunda, tras el desplazamiento, solo alimenta la detección del freno.
+    assert page.content_calls == 2
     assert [offer.linkedin_id for offer in offers] == [
         "4100000001",
         "4100000002",
@@ -862,11 +890,14 @@ def test_brake_observe_called_every_page() -> None:
     kinds = [event[0] for event in events]
     observes = [event for event in events if event[0] == "observe"]
     detail_urls = [offer.url for offer in offers]
-    # `observe` en cada página abierta: cada búsqueda y cada detalle; sin señal
-    # se continúa.
-    assert len(observes) == len(urls) + len(detail_urls) == kinds.count("observe")
-    assert [event[1] for event in observes] == urls + detail_urls
-    assert [event[2] for event in observes] == [_TITLE] * (len(urls) + len(detail_urls))
+    # Dos `observe` por página abierta: tras la carga y tras el desplazamiento,
+    # en cada búsqueda y en cada detalle; sin señal se continúa.
+    expected_pages = [*urls, *detail_urls]
+    assert len(observes) == 2 * len(expected_pages) == kinds.count("observe")
+    assert [event[1] for event in observes] == [
+        url for url in expected_pages for _ in range(2)
+    ]
+    assert [event[2] for event in observes] == [_TITLE] * len(observes)
     assert offers
     # `observe` antes de scroll/extracción en cada página.
     assert kinds.index("content") < kinds.index("observe")
@@ -1178,14 +1209,15 @@ def test_open_offer_enriches_card_from_detail_fixture() -> None:
 
     offer = _search(page, sleeper=sleeper).open_offer(card, brake=brake)
 
-    # Solo lectura: navegar la URL de la tarjeta, esperar carga, freno, una
-    # lectura de contenido, pausa de lectura; sin scroll ni escritura.
+    # Solo lectura: navegar la URL de la tarjeta, esperar carga, freno, pausa de
+    # lectura, un desplazamiento con la rueda, espera y segundo freno; sin
+    # escritura.
     assert page.goto_calls == [(card.url, "domcontentloaded")]
-    assert page.wait_for_load_state_calls == ["domcontentloaded"]
-    assert brake.observe_calls == [(card.url, _TITLE)]
-    assert page.wheel_calls == []
+    assert page.wait_for_load_state_calls == ["domcontentloaded", "domcontentloaded"]
+    assert brake.observe_calls == [(card.url, _TITLE), (card.url, _TITLE)]
+    assert page.wheel_calls == [(0, _SCROLL_PIXELS)]
     assert page.unknown_calls == []
-    assert page.content_calls == 1
+    assert page.content_calls == 2
     assert len(sleeper.durations) == 1
     assert sleeper.durations[0] >= 0.5
 
@@ -1485,8 +1517,9 @@ def test_risk_and_blocked_errors_propagate_on_detail_open() -> None:
     assert [u for u, _ in page_blocked.goto_calls if "/jobs/view/" in u] == [
         _view_url("4100000001")
     ]
-    # Uno para la búsqueda y uno para detectar la señal en el detalle bloqueado.
-    assert page_blocked.content_calls == 2
+    # Dos para la búsqueda (carga y tras el desplazamiento) y uno para detectar
+    # la señal en el detalle bloqueado.
+    assert page_blocked.content_calls == 3
     assert budget_blocked.offers_opened == 0
 
 
@@ -1684,6 +1717,182 @@ def test_hiring_contact_not_persisted(tmp_path: Path) -> None:
 
     # Sin ficheros nuevos: la recolección no escribe nada en disco.
     assert list(tmp_path.rglob("*")) == []
+
+
+# Ronda 2: freno con frames vivos (RF-02, RF-03, RF-04, RNF-02; escenarios 3 y
+# 4). El challenge entra como frame durante el desplazamiento; la URL del frame
+# lleva un identificador de sesión que no debe aparecer en registros ni errores.
+
+_SESSION_FRAME = (
+    "https://li.protechts.net/challenge?uc=scraping&session=sesion-ficticia-31"
+)
+_BENIGN_FRAME = "https://www.linkedin.com/jobs/ads/frame"
+_NEW_FRAME = "https://www.linkedin.com/jobs/tracking?session=sesion-ficticia-31"
+_FRESH_CONTENT = "<main>Contenido leído tras el desplazamiento.</main>"
+
+
+class FrameOnWheelMouse(MouseDouble):
+    """Rueda que añade un frame a la página la primera vez y cambia su contenido."""
+
+    def __init__(
+        self,
+        page: PageDouble,
+        frame_url: str,
+        *,
+        content_after: str | None = None,
+    ) -> None:
+        super().__init__(page)
+        self._frame_url = frame_url
+        self._content_after = content_after
+
+    def wheel(self, delta_x: int, delta_y: int) -> None:
+        super().wheel(delta_x, delta_y)
+        if self._frame_url not in [frame.url for frame in self._page.frames]:
+            self._page.frames.append(FrameDouble(self._frame_url))
+        if self._content_after is not None:
+            self._page.content_value = self._content_after
+
+
+def _page_with_frame_on_wheel(
+    *,
+    frame_url: str,
+    content: str,
+    content_after: str | None = None,
+    events: list[Event] | None = None,
+) -> PageDouble:
+    page = PageDouble(content=content, url=_SEARCH_URL, events=events)
+    page.mouse = FrameOnWheelMouse(page, frame_url, content_after=content_after)
+    return page
+
+
+def test_collect_cards_frena_si_el_challenge_aparece_tras_el_scroll() -> None:
+    cards = (("4100000001", "Analista 1", "Datos Uno"),)
+    page = _page_with_frame_on_wheel(
+        frame_url=_SESSION_FRAME,
+        content=_cards_html(cards),
+        content_after=_FRESH_CONTENT,
+    )
+    brake, blocker, writer = _real_brake()
+    sleeper = FakeSleeper()
+
+    with pytest.raises(RiskDetectedError) as exc_info:
+        _search(page, sleeper=sleeper).collect_cards(_SEARCH_URL, brake=brake)
+
+    # La primera observación no ve señal; la segunda, tras el scroll, sí.
+    assert exc_info.value.signal is RiskSignal.CAPTCHA
+    assert page.content_calls == 2
+    assert page.wheel_calls == [(0, _SCROLL_PIXELS)] * _SCROLL_STEPS
+    # Sin lectura de extracción: solo pausas de inicio y entre pasos.
+    assert len(sleeper.durations) == _SCROLL_STEPS + 1
+    assert blocker.is_blocked
+    assert len(writer.entries) == 1
+    assert writer.entries[0].result == "stopped_by_risk"
+    assert writer.entries[0].signal is RiskSignal.CAPTCHA
+    # La URL del frame, con su identificador de sesión, no sale en nada.
+    assert "sesion-ficticia-31" not in str(exc_info.value)
+    assert "li.protechts.net" not in str(exc_info.value)
+    serialized = json.dumps(dataclasses.asdict(writer.entries[0]), default=str)
+    assert "sesion-ficticia-31" not in serialized
+    assert "li.protechts.net" not in serialized
+    assert _SESSION_FRAME not in serialized
+
+
+def test_collect_cards_observa_dos_veces_con_frames_antes_y_despues_del_scroll() -> (
+    None
+):
+    cards = (
+        ("4100000001", "Analista 1", "Datos Uno"),
+        ("4100000002", "Analista 2", "Datos Dos"),
+    )
+    events: list[Event] = []
+    first_html = _cards_html(cards)
+    page = PageDouble(
+        content=first_html,
+        url=_SEARCH_URL,
+        events=events,
+        frame_urls=(_BENIGN_FRAME,),
+    )
+    page.mouse = FrameOnWheelMouse(page, _NEW_FRAME, content_after=_FRESH_CONTENT)
+    brake = BrakeDouble(events=events)
+
+    offers = _search(page, sleeper=FakeSleeper()).collect_cards(
+        _SEARCH_URL, brake=brake
+    )
+
+    # Cada observación recibe el HTML y los frames leídos en su momento.
+    assert brake.observed_contents == [first_html, _FRESH_CONTENT]
+    assert brake.frame_urls_calls == [
+        (_BENIGN_FRAME,),
+        (_BENIGN_FRAME, _NEW_FRAME),
+    ]
+    # La extracción usa la primera lectura, no la fresca.
+    assert [offer.linkedin_id for offer in offers] == [
+        "4100000001",
+        "4100000002",
+    ]
+    # Orden: lectura, primera observación, scroll, espera, segunda lectura y
+    # segunda observación, antes de extraer.
+    kinds = [event[0] for event in events]
+    observes = [index for index, kind in enumerate(kinds) if kind == "observe"]
+    wheels = [index for index, kind in enumerate(kinds) if kind == "wheel"]
+    contents = [index for index, kind in enumerate(kinds) if kind == "content"]
+    assert len(observes) == 2
+    assert contents[0] < observes[0] < wheels[0]
+    assert wheels[-1] < contents[1] < observes[1]
+
+
+def test_open_offer_frena_si_el_challenge_aparece_tras_la_lectura() -> None:
+    card = _card("4100000031", title="Ingeniero/a de datos", company="Fábrica")
+    page = _page_with_frame_on_wheel(
+        frame_url=_SESSION_FRAME,
+        content=_fixture("linkedin_job_detail.html"),
+        content_after=_FRESH_CONTENT,
+    )
+    page.url = _SEARCH_URL
+    brake, blocker, writer = _real_brake()
+
+    with pytest.raises(RiskDetectedError) as exc_info:
+        _search(page, sleeper=FakeSleeper()).open_offer(card, brake=brake)
+
+    assert exc_info.value.signal is RiskSignal.CAPTCHA
+    assert page.wheel_calls == [(0, _SCROLL_PIXELS)]
+    assert page.content_calls == 2
+    assert blocker.is_blocked
+    assert writer.entries[0].result == "stopped_by_risk"
+    assert "sesion-ficticia-31" not in str(exc_info.value)
+    serialized = json.dumps(dataclasses.asdict(writer.entries[0]), default=str)
+    assert "sesion-ficticia-31" not in serialized
+    assert _SESSION_FRAME not in serialized
+
+
+def test_open_offer_observa_dos_veces_y_extrae_con_la_primera_lectura() -> None:
+    card = _card("4100000032", title="Ingeniero/a de datos", company="Fábrica")
+    events: list[Event] = []
+    first_html = _fixture("linkedin_job_detail.html")
+    page = PageDouble(
+        content=first_html,
+        url=_SEARCH_URL,
+        events=events,
+        frame_urls=(_BENIGN_FRAME,),
+    )
+    page.mouse = FrameOnWheelMouse(page, _NEW_FRAME, content_after=_FRESH_CONTENT)
+    brake = BrakeDouble(events=events)
+
+    offer = _search(page, sleeper=FakeSleeper()).open_offer(card, brake=brake)
+
+    assert brake.observed_contents == [first_html, _FRESH_CONTENT]
+    assert brake.frame_urls_calls == [
+        (_BENIGN_FRAME,),
+        (_BENIGN_FRAME, _NEW_FRAME),
+    ]
+    # El detalle sale de la primera lectura, no de la fresca.
+    assert offer.description == _DETAIL_DESCRIPTION
+    assert offer.hiring_contact == _DETAIL_CONTACT
+    kinds = [event[0] for event in events]
+    observes = [index for index, kind in enumerate(kinds) if kind == "observe"]
+    assert len(observes) == 2
+    assert kinds.index("wheel") > observes[0]
+    assert kinds.index("wheel") < observes[1]
 
 
 # `Criteria` completo para `test_integration_chrome_session`.

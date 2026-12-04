@@ -56,12 +56,26 @@ class LinkedInJobSearch:
         self._wait_until = wait_until
         self._timeout_ms = timeout_ms
 
+    def _observe(self, brake: RunBrake, content: str) -> None:
+        """Comprueba el freno con la URL, el título, el contenido y los frames vivos.
+
+        Las URLs de los frames solo viven en memoria durante la observación: no
+        se guardan en el registro, en los errores ni en ningún log.
+        """
+        frame_urls = tuple(frame.url for frame in self._page.frames)
+        brake.observe(
+            url=str(self._page.url),
+            title=self._page.title(),
+            content=content,
+            frame_urls=frame_urls,
+        )
+
     def collect_cards(self, url: str, *, brake: RunBrake) -> tuple[JobOffer, ...]:
         """Navega, comprueba el freno, desplaza y extrae sin escribir en la página."""
         self._page.goto(url, wait_until=self._wait_until, timeout=self._timeout_ms)
         self._page.wait_for_load_state(self._wait_until, timeout=self._timeout_ms)
         text = self._page.content()
-        brake.observe(url=str(self._page.url), title=self._page.title(), content=text)
+        self._observe(brake, text)
 
         self._sleeper(startup_delay())
         for _ in range(self._scroll_steps):
@@ -69,23 +83,29 @@ class LinkedInJobSearch:
             self._sleeper(between_steps_delay())
 
         self._page.wait_for_load_state(self._wait_until, timeout=self._timeout_ms)
+        self._observe(brake, self._page.content())
         self._sleeper(reading_delay(text))
         return extract_job_cards(text)
 
     def open_offer(self, card: JobOffer, *, brake: RunBrake) -> JobOffer:
         """Abre el detalle de la tarjeta de solo lectura y enriquece la oferta.
 
-        Navega a `card.url`, espera la carga, comprueba el freno con la URL y el
-        título reales de la página, lee el HTML una sola vez, duerme
-        `reading_delay` y extrae el detalle con la regla pura. No toca el
-        presupuesto: quien cuenta las aperturas es el flujo de recolección.
+        Navega a `card.url`, espera la carga, comprueba el freno con la URL, el
+        título, el contenido y los frames reales de la página, duerme
+        `reading_delay`, desplaza con la rueda, espera la carga y comprueba el
+        freno otra vez con el contenido y los frames frescos. La extracción usa
+        el HTML de la primera lectura; la segunda solo alimenta la detección. No
+        toca el presupuesto: quien cuenta las aperturas es el flujo de recolección.
         """
         self._page.goto(card.url, wait_until=self._wait_until, timeout=self._timeout_ms)
         self._page.wait_for_load_state(self._wait_until, timeout=self._timeout_ms)
         text = self._page.content()
-        brake.observe(url=str(self._page.url), title=self._page.title(), content=text)
+        self._observe(brake, text)
 
         self._sleeper(reading_delay(text))
+        self._page.mouse.wheel(0, self._scroll_pixels)
+        self._page.wait_for_load_state(self._wait_until, timeout=self._timeout_ms)
+        self._observe(brake, self._page.content())
         detail = extract_offer_detail(text)
         return card.model_copy(
             update={
