@@ -63,7 +63,7 @@ def build_daily_shortlist(*, profile: ProfileSource, offers: OfferSource, ...):
 
 - Los errores se entregan como excepciones, la forma natural de Python.
 - Los errores de dominio se nombran en el catálogo de `src/job_helper/shared/errors.py`. `Kind` tiene solo `VALIDATION`, `NOT_FOUND` y `CONFLICT`.
-- Los errores técnicos viven en la capa que los produce, conservan la causa en `__cause__` y no incluyen la clave de la API, el texto del perfil, la descripción de una oferta, la cookie ni detalles internos.
+- Los errores técnicos viven en la capa que los produce, conservan la causa en `__cause__` y no incluyen la clave de la API, el texto del perfil, la descripción de una oferta, la cookie ni detalles internos. Excepción: la memoria semántica relanza sus errores con `from None`, sin causa encadenada, para que la traza no exponga la clave (RNF-02).
 - Los errores de la aplicación del freno de ejecuciones, `RunBlockedError` y `RiskDetectedError`, no entran en el catálogo.
 - El notebook muestra el mensaje del error de dominio. Un error técnico se muestra sin detalles internos.
 
