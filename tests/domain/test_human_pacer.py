@@ -53,6 +53,14 @@ def test_reading_delay_empty_text() -> None:
     assert 0.5 <= value <= 1.8
 
 
+def test_reading_delay_capped_for_very_long_html() -> None:
+    random.seed(0)
+    value = reading_delay("x" * 500_000)
+    random.seed(0)
+    assert value == reading_delay("x" * 6001)
+    assert value <= 25.0
+
+
 def test_domain_pacer_does_not_sleep() -> None:
     source = _MODULE_PATH.read_text(encoding="utf-8")
     tree = ast.parse(source)

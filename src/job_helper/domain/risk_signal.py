@@ -6,6 +6,13 @@ from enum import StrEnum
 
 CAPTCHA_URL_MARKERS = ("/checkpoint",)
 CAPTCHA_TITLE_MARKERS = ("captcha", "checkpoint")
+CAPTCHA_CONTENT_MARKERS = (
+    "li.protechts.net",
+    "cs.ns1p.net",
+    "merchantpool1.linkedin.com",
+    "recaptcha/enterprise",
+    "uc=scraping",
+)
 UNUSUAL_ACTIVITY_TITLE_MARKERS = (
     "unusual activity",
     "restricted",
@@ -25,13 +32,22 @@ def _contains_any(markers: tuple[str, ...], text: str) -> bool:
     return any(marker in text for marker in markers)
 
 
-def detect_risk(*, url: str, title: str) -> RiskSignal | None:
-    """Clasifica la página por la primera señal de riesgo que coincida."""
+def detect_risk(*, url: str, title: str, content: str = "") -> RiskSignal | None:
+    """Clasifica la página por la primera señal de riesgo que coincida.
+
+    El contenido también se inspecciona: LinkedIn sirve la verificación en
+    iframes (`li.protechts.net`, `cs.ns1p.net`, `merchantpool1.linkedin.com`,
+    `recaptcha/enterprise`) mientras la URL y el título siguen siendo los de
+    la oferta. Sin mirar el HTML esa señal pasa desapercibida.
+    """
     normalized_url = url.casefold()
     normalized_title = title.casefold()
+    normalized_content = content.casefold()
 
-    if _contains_any(CAPTCHA_URL_MARKERS, normalized_url) or _contains_any(
-        CAPTCHA_TITLE_MARKERS, normalized_title
+    if (
+        _contains_any(CAPTCHA_URL_MARKERS, normalized_url)
+        or _contains_any(CAPTCHA_TITLE_MARKERS, normalized_title)
+        or _contains_any(CAPTCHA_CONTENT_MARKERS, normalized_content)
     ):
         return RiskSignal.CAPTCHA
 

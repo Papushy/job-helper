@@ -88,7 +88,9 @@ def test_observe_frena_escribe_el_bloqueo_y_deja_log() -> None:
         brake.observe(url=url, title="LinkedIn")
 
     assert exc_info.value.signal is RiskSignal.CAPTCHA
-    assert RiskSignal.CAPTCHA.value in str(exc_info.value)
+    assert str(exc_info.value) == (
+        "LinkedIn pidió verificación; resuélvela en la ventana y vuelve a ejecutar."
+    )
     assert url not in str(exc_info.value)
     assert blocker.block_calls == [(RiskSignal.CAPTCHA.value, _VISITED_AT)]
     assert writer.entries == [

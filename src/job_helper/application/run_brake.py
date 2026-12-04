@@ -21,9 +21,20 @@ class RiskDetectedError(Exception):
 
     def __init__(self, signal: RiskSignal) -> None:
         self.signal = signal
-        super().__init__(
-            f"Ejecución frenada por la señal {signal.value}; requiere revisión manual."
-        )
+        message = {
+            RiskSignal.CAPTCHA: (
+                "LinkedIn pidió verificación; resuélvela en la ventana y vuelve "
+                "a ejecutar."
+            ),
+            RiskSignal.UNUSUAL_ACTIVITY: (
+                "LinkedIn detectó actividad inusual; revisa la cuenta y vuelve "
+                "a ejecutar."
+            ),
+            RiskSignal.SESSION_CLOSED: (
+                "La sesión de LinkedIn está cerrada; inicia sesión de nuevo."
+            ),
+        }[signal]
+        super().__init__(message)
 
 
 def utc_now() -> datetime:
@@ -67,7 +78,7 @@ class RunBrake:
         self._max_profiles_visited = limits.max_profiles_visited
         self._started = True
 
-    def observe(self, *, url: str, title: str) -> None:
+    def observe(self, *, url: str, title: str, content: str = "") -> None:
         """Registra una página y frena la ejecución si presenta riesgo."""
         self._require_active_run()
         visited_at = self._clock()
@@ -77,7 +88,7 @@ class RunBrake:
         )
         self._pages.append(PageVisit(url=sanitized_url, visited_at=visited_at))
 
-        signal = detect_risk(url=url, title=title)
+        signal = detect_risk(url=url, title=title, content=content)
         if signal is None:
             return
 

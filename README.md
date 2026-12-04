@@ -85,7 +85,7 @@ Abre `notebooks/daily_shortlist.ipynb` y ejecuta las celdas en orden, de arriba 
 3. **Listar las ofertas.** La celda llama a `list_daily_shortlist`, de `job_helper.bootstrap`, que valida la configuración de la API de OpenCode, abre Chrome con la sesión de LinkedIn en un hilo propio —Jupyter tiene un loop de asyncio donde la API síncrona de Playwright no arranca— y la cierra al terminar, también si falla. Puede tardar varios minutos.
 4. **Ver el resultado.** La celda muestra las ofertas con sus seis subpuntuaciones, su total y sus señales de confianza, o un mensaje si ninguna supera el umbral.
 
-Los errores conocidos se muestran con su mensaje; los técnicos, con un texto genérico y sin trazas. La sección final «Solución de problemas» del notebook recoge la sesión cerrada, el campo obligatorio `preferences.desired_seniority` de `criteria.yaml`, los ficheros ausentes, el error técnico, `data/run-block` y los avisos de Qdrant y TensorFlow Lite.
+Los errores conocidos se muestran con su mensaje; los técnicos, con un texto genérico y sin trazas. La sección final «Solución de problemas» del notebook recoge la verificación de LinkedIn, la actividad inusual, la sesión cerrada, el campo obligatorio `preferences.desired_seniority` de `criteria.yaml`, los ficheros ausentes, el error técnico, `data/run-block` y los avisos de Qdrant y TensorFlow Lite.
 
 El notebook se guarda sin salidas, para que los títulos, las empresas y las URLs de las ofertas no entren en git. Ruff lo revisa y lo formatea; import-linter no lo analiza.
 
@@ -131,7 +131,9 @@ finally:
 
 ## Freno de riesgo y log de ejecuciones
 
-`detect_risk`, en `job_helper.domain.risk_signal`, clasifica una página por su URL y su título, y devuelve `CAPTCHA`, `UNUSUAL_ACTIVITY`, `SESSION_CLOSED` o ninguna señal. `RunBrake`, en `job_helper.application.run_brake`, para la ejecución con `RiskDetectedError` ante una señal, escribe el bloqueo y deja el registro.
+`detect_risk`, en `job_helper.domain.risk_signal`, clasifica una página por su URL, su título y su HTML, y devuelve `CAPTCHA`, `UNUSUAL_ACTIVITY`, `SESSION_CLOSED` o ninguna señal. Mirar el HTML detecta la verificación que LinkedIn sirve en iframes (`li.protechts.net`, `cs.ns1p.net`, `merchantpool1.linkedin.com`, `recaptcha`) mientras la URL y el título siguen siendo los de la oferta. `RunBrake`, en `job_helper.application.run_brake`, para la ejecución con `RiskDetectedError` ante una señal, escribe el bloqueo y deja el registro.
+
+El recolector desplaza la página con la rueda del ratón, no con JavaScript inyectado, y espera `domcontentloaded` con un plazo de 20 segundos. La pausa de lectura está acotada a 25 segundos aunque el HTML sea muy largo: un HTML completo de LinkedIn podía dejar la ejecución dormida durante horas.
 
 El bloqueo es `data/run-block`, con la señal y la fecha en JSON. Mientras exista el fichero, ninguna ejecución arranca. No hay desbloqueo automático: solo el borrado manual lo quita.
 

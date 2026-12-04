@@ -2,7 +2,9 @@
 
 Recorre búsquedas, extrae tarjetas, descarta con los criterios antes de abrir,
 abre el detalle de las aptas con freno y pausas de lectura y refiltra la oferta
-enriquecida. No teclea, no hace clic, no inicia sesión ni escribe en la página.
+enriquecida. Desplaza con la rueda del ratón, no con JavaScript inyectado, para
+no añadir señales de automatización. No teclea, no hace clic, no inicia sesión
+ni escribe en la página.
 """
 
 from __future__ import annotations
@@ -30,7 +32,8 @@ from job_helper.domain.volume_budget import (
 )
 from job_helper.infrastructure.browser.sleep import sleep
 
-_SCROLL_SCRIPT: Final = "(pixels) => window.scrollBy(0, pixels)"
+_DEFAULT_WAIT_UNTIL: Final = "domcontentloaded"
+_DEFAULT_TIMEOUT_MS: Final = 20_000
 
 
 class LinkedInJobSearch:
@@ -43,29 +46,29 @@ class LinkedInJobSearch:
         sleeper: Callable[[float], None] = sleep,
         scroll_steps: int = 3,
         scroll_pixels: int = 800,
-        wait_until: str = "load",
-        scroll_script: str = _SCROLL_SCRIPT,
+        wait_until: str = _DEFAULT_WAIT_UNTIL,
+        timeout_ms: int = _DEFAULT_TIMEOUT_MS,
     ) -> None:
         self._page = page
         self._sleeper = sleeper
         self._scroll_steps = scroll_steps
         self._scroll_pixels = scroll_pixels
         self._wait_until = wait_until
-        self._scroll_script = scroll_script
+        self._timeout_ms = timeout_ms
 
     def collect_cards(self, url: str, *, brake: RunBrake) -> tuple[JobOffer, ...]:
         """Navega, comprueba el freno, desplaza y extrae sin escribir en la página."""
-        self._page.goto(url, wait_until=self._wait_until)
-        self._page.wait_for_load_state(self._wait_until)
-        brake.observe(url=str(self._page.url), title=self._page.title())
+        self._page.goto(url, wait_until=self._wait_until, timeout=self._timeout_ms)
+        self._page.wait_for_load_state(self._wait_until, timeout=self._timeout_ms)
+        text = self._page.content()
+        brake.observe(url=str(self._page.url), title=self._page.title(), content=text)
 
         self._sleeper(startup_delay())
         for _ in range(self._scroll_steps):
-            self._page.evaluate(self._scroll_script, self._scroll_pixels)
+            self._page.mouse.wheel(0, self._scroll_pixels)
             self._sleeper(between_steps_delay())
 
-        self._page.wait_for_load_state(self._wait_until)
-        text = self._page.content()
+        self._page.wait_for_load_state(self._wait_until, timeout=self._timeout_ms)
         self._sleeper(reading_delay(text))
         return extract_job_cards(text)
 
@@ -77,11 +80,11 @@ class LinkedInJobSearch:
         `reading_delay` y extrae el detalle con la regla pura. No toca el
         presupuesto: quien cuenta las aperturas es el flujo de recolección.
         """
-        self._page.goto(card.url, wait_until=self._wait_until)
-        self._page.wait_for_load_state(self._wait_until)
-        brake.observe(url=str(self._page.url), title=self._page.title())
-
+        self._page.goto(card.url, wait_until=self._wait_until, timeout=self._timeout_ms)
+        self._page.wait_for_load_state(self._wait_until, timeout=self._timeout_ms)
         text = self._page.content()
+        brake.observe(url=str(self._page.url), title=self._page.title(), content=text)
+
         self._sleeper(reading_delay(text))
         detail = extract_offer_detail(text)
         return card.model_copy(
