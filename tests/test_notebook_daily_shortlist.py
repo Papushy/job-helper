@@ -145,8 +145,8 @@ def _validate_and_run(
     *,
     capsys: pytest.CaptureFixture[str],
 ) -> tuple[dict[str, Any], str]:
-    """Ejecuta el notebook completo y quita la línea de validación correcta."""
-    namespace, out = _run_cells(0, 1, 2, capsys=capsys)
+    """Ejecuta preparación, shortlist y resultados; quita la línea de validación."""
+    namespace, out = _run_cells(0, 2, 3, capsys=capsys)
     return namespace, out.replace("Ficheros locales listos.\n", "")
 
 
@@ -326,20 +326,43 @@ def test_notebook_no_importa_capas_internas() -> None:
 
 
 def test_notebook_tiene_las_celdas_previstas() -> None:
-    """Orden: markdown, validación, ejecución, presentación y primer login."""
+    """Orden: preparación, login, ejecución, resultados y solución de problemas."""
     cells = _load_notebook()["cells"]
 
     assert [cell["cell_type"] for cell in cells] == [
         "markdown",
-        "code",
-        "code",
+        "markdown",
         "code",
         "markdown",
         "code",
+        "markdown",
+        "code",
+        "markdown",
+        "code",
+        "markdown",
     ]
-    assert "list_daily_shortlist(" in _source(cells[2])
-    assert _source(cells[2]).count("list_daily_shortlist(") == 1
-    assert _source(cells[5]).count("bootstrap.first_login()") == 1
+    assert "list_daily_shortlist(" in _source(cells[6])
+    assert _source(cells[6]).count("list_daily_shortlist(") == 1
+    assert _source(cells[4]).count("bootstrap.first_login()") == 1
+
+
+def test_notebook_documenta_los_pasos_del_login_y_los_errores() -> None:
+    """El texto del notebook explica el login a mano y el campo obligatorio."""
+    markdown = "".join(
+        _source(cell)
+        for cell in _load_notebook()["cells"]
+        if cell["cell_type"] == "markdown"
+    ).lower()
+
+    for expected in (
+        "no termina hasta que cierres chrome",
+        "mission control",
+        "linkedin.com",
+        "cierra chrome por completo",
+        "desired_seniority",
+        "data/run-block",
+    ):
+        assert expected in markdown
 
 
 def test_celda_de_primer_login_se_ejecuta_a_parte(
@@ -348,13 +371,13 @@ def test_celda_de_primer_login_se_ejecuta_a_parte(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """El primer login lo inicia la persona al ejecutar su celda, con un clic."""
-    namespace, _ = _run_cells(0, 1, 2, capsys=capsys)
+    namespace, _ = _run_cells(0, 2, 3, capsys=capsys)
     assert fake_bootstrap.first_login_calls == []
 
-    _, out = _run_cells(3, capsys=capsys, namespace=namespace)
+    _, out = _run_cells(1, capsys=capsys, namespace=namespace)
 
     assert len(fake_bootstrap.first_login_calls) == 1
-    assert out == ""
+    assert "Inicia sesión en LinkedIn y cierra Chrome para continuar." in out
 
 
 def test_celda_de_primer_login_muestra_mensajes_sin_traza(
@@ -366,11 +389,11 @@ def test_celda_de_primer_login_muestra_mensajes_sin_traza(
     namespace, _ = _run_cells(0, capsys=capsys)
     message = "No se pudo arrancar el navegador."
     fake_bootstrap.first_login_error = real_bootstrap.DailyShortlistError(message)
-    _, out = _run_cells(3, capsys=capsys, namespace=namespace)
-    assert out.strip() == message
+    _, out = _run_cells(1, capsys=capsys, namespace=namespace)
+    assert message in out
 
     fake_bootstrap.first_login_error = RuntimeError(f"fallo con {SECRET}")
-    _, out = _run_cells(3, capsys=capsys, namespace=namespace)
+    _, out = _run_cells(1, capsys=capsys, namespace=namespace)
     assert SECRET not in out
     assert "Traceback" not in out
     assert "No se pudo abrir el navegador para iniciar sesión." in out

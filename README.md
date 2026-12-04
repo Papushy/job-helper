@@ -78,9 +78,14 @@ El notebook `notebooks/daily_shortlist.ipynb` es la forma normal de listar las c
 uv run jupyter lab
 ```
 
-Abre `notebooks/daily_shortlist.ipynb` y ejecuta las celdas en orden. La primera comprueba que existen `profile.md` y `criteria.yaml` en la raíz; si falta alguno, lo nombra. La segunda llama a `list_daily_shortlist`, de `job_helper.bootstrap`, que valida la configuración de la API de OpenCode, abre Chrome con la sesión de LinkedIn en un hilo propio —Jupyter tiene un loop de asyncio donde la API síncrona de Playwright no arranca— y la cierra al terminar, también si falla. La tercera muestra las ofertas con sus seis subpuntuaciones, su total y sus señales de confianza, o un mensaje si ninguna supera el umbral. Los errores conocidos se muestran con su mensaje; los técnicos, con un texto genérico y sin trazas.
+Abre `notebooks/daily_shortlist.ipynb` y ejecuta las celdas en orden, de arriba abajo. El notebook está dividido en cuatro pasos:
 
-Si la celda de ejecución dice que no hay sesión de LinkedIn guardada, ejecuta la celda final, «Primer login de LinkedIn». Llama a `bootstrap.first_login()`, que abre Chrome con el perfil dedicado: inicia sesión en LinkedIn a mano y cierra Chrome. Después vuelve a ejecutar la celda de ejecución. Esa celda solo deja la cookie de sesión en el perfil: no borra la shortlist ni escribe datos.
+1. **Preparar el entorno.** La celda comprueba que existen `profile.md` y `criteria.yaml` en la raíz; si falta alguno, lo nombra.
+2. **Primer login de LinkedIn**, solo si no hay sesión guardada. La celda llama a `bootstrap.first_login()`, que abre Chrome con el perfil dedicado, imprime un aviso y no termina hasta que cierres el navegador. Busca la ventana —puede estar detrás de Jupyter o en otro espacio—, ve a `linkedin.com`, inicia sesión y cierra Chrome por completo. Esa celda solo deja la cookie de sesión en el perfil: no borra la shortlist ni escribe datos.
+3. **Listar las ofertas.** La celda llama a `list_daily_shortlist`, de `job_helper.bootstrap`, que valida la configuración de la API de OpenCode, abre Chrome con la sesión de LinkedIn en un hilo propio —Jupyter tiene un loop de asyncio donde la API síncrona de Playwright no arranca— y la cierra al terminar, también si falla. Puede tardar varios minutos.
+4. **Ver el resultado.** La celda muestra las ofertas con sus seis subpuntuaciones, su total y sus señales de confianza, o un mensaje si ninguna supera el umbral.
+
+Los errores conocidos se muestran con su mensaje; los técnicos, con un texto genérico y sin trazas. La sección final «Solución de problemas» del notebook recoge la sesión cerrada, el campo obligatorio `preferences.desired_seniority` de `criteria.yaml`, los ficheros ausentes, el error técnico, `data/run-block` y los avisos de Qdrant y TensorFlow Lite.
 
 El notebook se guarda sin salidas, para que los títulos, las empresas y las URLs de las ofertas no entren en git. Ruff lo revisa y lo formatea; import-linter no lo analiza.
 
