@@ -26,3 +26,6 @@ executables:
     venturars/delivery-workflow:
       mcp:
         eur-lex: sha256:c339cbeae6e70ffe14564d6f0cc587dd374e819b0bc542bd0c45cfaef4b71cc2
+    venturars/delivery-workflow/cycle-guard-claude:
+      hooks:
+        .apm/hooks/cycle-guard.json: sha256:9f6b1723ca17431724523c6d722842ed0bf83c177d971f2e9bfda3491b2e3596
