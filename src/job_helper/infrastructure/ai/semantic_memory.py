@@ -4,6 +4,9 @@ Los embeddings van a la API de OpenCode y el chat de Mem0 no se usa: Mem0 se
 llama sin inferencia. Los vectores van a una instancia de Qdrant propia,
 separada del RAG de documentación. El contacto de contratación no entra en
 ningún texto que se envíe o se guarde.
+
+La memoria es opcional: sin `OPENCODE_API_KEY`, `DisabledSemanticMemory` ocupa
+su lugar y no guarda ni envía nada.
 """
 
 from __future__ import annotations
@@ -81,6 +84,19 @@ class AiSettings:
         chat_model = env.get("OPENCODE_CHAT_MODEL", "").strip() or DEFAULT_CHAT_MODEL
         return cls(base_url=base_url, api_key=api_key, chat_model=chat_model)
 
+    @classmethod
+    def optional_from_env(
+        cls, environ: Mapping[str, str] | None = None
+    ) -> AiSettings | None:
+        """Devuelve `None` si `OPENCODE_API_KEY` falta o está en blanco.
+
+        Con clave, lee y valida como `from_env`.
+        """
+        env = os.environ if environ is None else environ
+        if not env.get("OPENCODE_API_KEY", "").strip():
+            return None
+        return cls.from_env(env)
+
 
 def _required(env: Mapping[str, str], name: str) -> str:
     value = env.get(name, "").strip()
@@ -117,6 +133,20 @@ class _Mem0Client(Protocol):
     ) -> Any: ...
 
     def delete(self, memory_id: str) -> Any: ...
+
+
+class DisabledSemanticMemory:
+    """Satisface el puerto `SemanticMemory` sin guardar nada ni cargar Mem0."""
+
+    def remember_profile(self, text: str) -> None:
+        """Descarta el perfil."""
+
+    def remember_offer(self, record: OfferMemory) -> None:
+        """Descarta la oferta."""
+
+    def forget_offers_saved_before(self, cutoff: datetime) -> int:
+        """No hay ofertas guardadas: devuelve 0."""
+        return 0
 
 
 class Mem0SemanticMemory:

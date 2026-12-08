@@ -456,3 +456,146 @@ def test_no_personal_data_or_extra_fields_collected() -> None:
         assert offer.seniority is None
         assert offer.contract_type is None
         assert offer.sector is None
+
+
+# Escenario 7: tarjetas `componentkey` sin enlace (RF-05, RNF-01, CB-02, CB-03)
+
+COMPONENTKEY_PAGE = "linkedin_jobs_page_componentkey.html"
+
+
+def _key_card(key: str, body: str) -> str:
+    return f'<div componentkey="{key}">{body}</div>'
+
+
+def test_componentkey_cards_document_order_and_fields() -> None:
+    html = _fixture(COMPONENTKEY_PAGE)
+    assert "/jobs/view/" not in html
+
+    offers = extract_job_cards(html)
+
+    assert [(o.linkedin_id, o.title, o.company, o.location, o.url) for o in offers] == [
+        (
+            "4200000001",
+            "Ingeniero backend",
+            "Ejemplo Software S.L.",
+            "Madrid, España (Híbrido)",
+            "https://www.linkedin.com/jobs/view/4200000001",
+        ),
+        (
+            "4200000002",
+            "Desarrolladora full stack",
+            "Otra Empresa S.A.",
+            "Barcelona, España",
+            "https://www.linkedin.com/jobs/view/4200000002",
+        ),
+        (
+            "4200000003",
+            "Data Engineer",
+            "Datos Inc.",
+            "Remoto, España",
+            "https://www.linkedin.com/jobs/view/4200000003",
+        ),
+    ]
+
+
+def test_componentkey_card_fills_only_minimal_fields() -> None:
+    linked = extract_job_cards(_fixture(PAGE))[0]
+    for offer in extract_job_cards(_fixture(COMPONENTKEY_PAGE)):
+        assert offer.modality == Modality.UNKNOWN
+        filled = offer.model_dump(exclude_defaults=True)
+        assert set(filled) == set(linked.model_dump(exclude_defaults=True))
+
+
+@pytest.mark.parametrize(
+    ("body", "company", "location"),
+    [
+        ("<p>Título</p>", "", None),
+        ("<p>Título</p><p>Empresa</p>", "Empresa", None),
+    ],
+)
+def test_componentkey_card_with_missing_lines(
+    body: str, company: str, location: str | None
+) -> None:
+    (offer,) = extract_job_cards(_key_card("job-card-component-ref-1", body))
+    assert (offer.title, offer.company, offer.location) == ("Título", company, location)
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "job-card-component-ref-",
+        "job-card-component-ref-abc",
+        "job-card-component-ref-12a",
+        "job-card-component-ref-12-extra",
+        "prefijo-job-card-component-ref-12",
+        "searchResultsHeaderComponent",
+        "",
+    ],
+)
+def test_componentkey_without_numeric_id_is_not_a_card(key: str) -> None:
+    assert extract_job_cards(_key_card(key, "<p>Título</p><p>Empresa</p>")) == ()
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        _key_card("job-card-component-ref-1", ""),
+        _key_card("job-card-component-ref-1", "  \n  "),
+        _key_card(
+            "job-card-component-ref-1",
+            '<p hidden>a</p><p aria-hidden="true">b</p><script>c</script>',
+        ),
+        '<div componentkey="job-card-component-ref-1" hidden><p>Título</p></div>',
+        "<div style='display:none'>"
+        + _key_card("job-card-component-ref-1", "<p>Título</p>")
+        + "</div>",
+    ],
+)
+def test_componentkey_card_without_visible_text_discarded(html: str) -> None:
+    assert extract_job_cards(html) == ()
+
+
+# Escenario 8: tarjetas con enlace junto a tarjetas `componentkey` (RF-06)
+
+
+def test_linked_and_componentkey_cards_together() -> None:
+    html = (
+        '<div><a href="/jobs/view/1">Enlazada</a><p>E1</p><p>C1</p></div>'
+        + _key_card("job-card-component-ref-2", "<p>Nueva</p><p>E2</p><p>C2</p>")
+        + '<div><a href="/jobs/view/3">Otra</a><p>E3</p><p>C3</p></div>'
+    )
+    offers = extract_job_cards(html)
+    assert [(o.linkedin_id, o.title, o.company, o.location) for o in offers] == [
+        ("1", "Enlazada", "E1", "C1"),
+        ("2", "Nueva", "E2", "C2"),
+        ("3", "Otra", "E3", "C3"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "inner",
+    [
+        '<a href="/jobs/view/7"><p>Título</p></a><p>Empresa</p><p>Ciudad</p>',
+        '<div><a href="/jobs/view/7">Título</a></div><p>Empresa</p><p>Ciudad</p>',
+        '<p>Título</p><p>Empresa</p><p>Ciudad</p><div><a href="/jobs/view/99">'
+        "Ver</a></div>",
+        _key_card("job-card-component-ref-8", "<p>Título</p>")
+        + "<p>Empresa</p><p>Ciudad</p>",
+    ],
+)
+def test_link_or_key_inside_componentkey_card_opens_no_other(inner: str) -> None:
+    (offer,) = extract_job_cards(_key_card("job-card-component-ref-7", inner))
+    assert offer.linkedin_id == "7"
+    assert (offer.title, offer.company, offer.location) == (
+        "Título",
+        "Empresa",
+        "Ciudad",
+    )
+
+
+def test_same_id_in_both_forms_appears_once_first_wins() -> None:
+    linked = '<div><a href="/jobs/view/5">Enlazada</a><p>E</p></div>'
+    keyed = _key_card("job-card-component-ref-5", "<p>Nueva</p><p>E</p>")
+
+    assert [o.title for o in extract_job_cards(linked + keyed)] == ["Enlazada"]
+    assert [o.title for o in extract_job_cards(keyed + linked)] == ["Nueva"]

@@ -2,7 +2,8 @@
 
 Único sitio donde se crean las dependencias concretas del caso de uso. No lee
 `.env` ni el entorno: los ajustes de la API de OpenCode llegan ya construidos
-en `ai`, y la página de Playwright la abre y la cierra quien llama.
+en `ai`, o `None` si la memoria semántica está desactivada, y la página de
+Playwright la abre y la cierra quien llama.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from job_helper.infrastructure.ai.offer_state import SqliteOfferStateStore
 from job_helper.infrastructure.ai.semantic_memory import (
     MEM0_HISTORY_FILE,
     AiSettings,
+    DisabledSemanticMemory,
     Mem0SemanticMemory,
     build_mem0_memory,
 )
@@ -37,7 +39,7 @@ def build_daily_shortlist_service(
     profile_path: Path,
     criteria_path: Path,
     data_dir: Path,
-    ai: AiSettings,
+    ai: AiSettings | None,
 ) -> Callable[[BuildDailyShortlistCommand], Shortlist]:
     """Devuelve el caso de uso `build_daily_shortlist` listo para ejecutarse.
 
@@ -46,6 +48,8 @@ def build_daily_shortlist_service(
     bloqueo, el registro, el estado de las ofertas y la carpeta de Mem0 (RF-03).
     Cada llamada a `new_brake` crea un freno nuevo, con su bloqueo y su registro
     en `data_dir` (RF-14).
+    Con `ai=None` la memoria es `DisabledSemanticMemory`: no se construye Mem0 ni
+    se crean sus ficheros.
     """
     root = data_dir.expanduser().resolve()
 
@@ -60,7 +64,9 @@ def build_daily_shortlist_service(
         criteria=FileCriteriaSource(criteria_path),
         offers=LinkedInJobSearch(page),
         states=SqliteOfferStateStore(root / "offer-state.sqlite"),
-        memory=Mem0SemanticMemory(
+        memory=DisabledSemanticMemory()
+        if ai is None
+        else Mem0SemanticMemory(
             build_mem0_memory(ai, data_dir=root),
             history_db_path=root / MEM0_HISTORY_FILE,
         ),

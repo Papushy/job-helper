@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import errno
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -146,3 +148,73 @@ def test_write_propaga_file_exists_error(tmp_path: Path) -> None:
         writer.write(_entry())
 
     assert parent.read_text(encoding="utf-8") == "no es un directorio"
+
+
+_NO_FOLLOW = 1 << 30
+
+
+def _spy_open(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, int]]:
+    """Simula ``O_NOFOLLOW`` y anota los flags y el modo de cada apertura."""
+    calls: list[tuple[int, int]] = []
+    real_open = os.open
+
+    def spy(path, flags, mode=0o777):
+        calls.append((flags, mode))
+        return real_open(path, flags & ~_NO_FOLLOW, mode)
+
+    monkeypatch.setattr(os, "O_NOFOLLOW", _NO_FOLLOW, raising=False)
+    monkeypatch.setattr(os, "open", spy)
+    return calls
+
+
+def _fake_symlink(monkeypatch: pytest.MonkeyPatch, link: Path) -> None:
+    """Sin ``O_NOFOLLOW``, ``link`` es un enlace y abrirlo hace fallar el test."""
+    monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
+    monkeypatch.setattr(os.path, "islink", lambda path: Path(path) == link)
+    monkeypatch.setattr(os, "open", lambda *args: pytest.fail("no debe abrir"))
+
+
+def test_write_sin_o_nofollow_deja_un_registro_por_linea(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
+    path = tmp_path / "data" / "runs.jsonl"
+    writer = JsonRunLog(path)
+
+    writer.write(_entry())
+    writer.write(_entry(result="completed", signal=None))
+
+    raw = path.read_bytes()
+    assert raw.endswith(os.linesep.encode())
+    results = [json.loads(line)["result"] for line in raw.splitlines()]
+    assert results == ["stopped_by_risk", "completed"]
+
+
+def test_write_sin_o_nofollow_rechaza_un_enlace_simbolico(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "runs.jsonl"
+    path.write_text("intacto", encoding="utf-8")
+    _fake_symlink(monkeypatch, path)
+
+    with pytest.raises(OSError) as exc_info:
+        JsonRunLog(path).write(_entry())
+
+    assert exc_info.value.errno == errno.ELOOP
+    assert path.read_text(encoding="utf-8") == "intacto"
+
+
+def test_write_abre_con_o_nofollow_y_modo_0600(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _spy_open(monkeypatch)
+
+    JsonRunLog(tmp_path / "runs.jsonl").write(_entry())
+
+    [(flags, mode)] = calls
+    assert flags & _NO_FOLLOW
+    assert flags & os.O_APPEND
+    assert mode == 0o600

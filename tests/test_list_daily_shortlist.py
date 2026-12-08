@@ -133,19 +133,48 @@ def service_calls(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     return recorded
 
 
-def test_falta_variable_opencode_no_abre_chrome(
+@pytest.mark.parametrize(
+    "environ",
+    [
+        {},
+        {"OPENCODE_BASE_URL": FAKE_BASE_URL},
+        {"OPENCODE_API_KEY": "   ", "OPENCODE_BASE_URL": FAKE_BASE_URL},
+    ],
+    ids=["vacio", "sin_clave", "clave_en_blanco"],
+)
+def test_sin_clave_opencode_ejecuta_sin_memoria(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     service_calls: dict[str, Any],
+    environ: dict[str, str],
 ) -> None:
-    """Escenario 3: sin `OPENCODE_API_KEY` el error la nombra y Chrome no se abre."""
+    """Escenario 4 y CB-01: sin clave en `environ`, `ai` es `None` y se ejecuta."""
+    # La clave de `os.environ` no cuenta cuando llega un `environ`.
     monkeypatch.setenv("OPENCODE_API_KEY", FAKE_KEY)
-    environ = {"OPENCODE_BASE_URL": FAKE_BASE_URL}
+
+    list_daily_shortlist(environ=environ, **_paths(tmp_path))
+
+    assert service_calls["kwargs"]["ai"] is None
+    assert len(service_calls["service"].commands) == 1
+    assert FakeChromeSession.instances[0].calls == ["connect", "new_page", "close"]
+
+
+@pytest.mark.parametrize("base_url", [None, "   "], ids=["ausente", "en_blanco"])
+def test_clave_sin_base_url_no_abre_chrome(
+    tmp_path: Path,
+    service_calls: dict[str, Any],
+    base_url: str | None,
+) -> None:
+    """Escenario 5: con clave y sin URL base, el error la nombra antes de Chrome."""
+    environ = {"OPENCODE_API_KEY": FAKE_KEY}
+    if base_url is not None:
+        environ["OPENCODE_BASE_URL"] = base_url
 
     with pytest.raises(DailyShortlistError) as caught:
         list_daily_shortlist(environ=environ, **_paths(tmp_path))
 
-    assert "OPENCODE_API_KEY" in caught.value.message
+    assert "OPENCODE_BASE_URL" in caught.value.message
+    assert FAKE_KEY not in caught.value.message
     assert FakeChromeSession.instances == []
     assert service_calls["kwargs"] is None
 
@@ -422,7 +451,7 @@ def test_ajustes_con_error_conocido_salen_con_su_mensaje(
     monkeypatch.setattr(list_module.AiSettings, "from_env", staticmethod(fail_from_env))
 
     with pytest.raises(DailyShortlistError) as caught:
-        list_daily_shortlist(environ={}, **_paths(tmp_path))
+        list_daily_shortlist(environ=_environ(), **_paths(tmp_path))
 
     assert caught.value.message == "Falta la variable OPENCODE_API_KEY."
     assert FakeChromeSession.instances == []

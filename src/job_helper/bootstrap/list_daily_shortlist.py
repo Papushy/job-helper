@@ -1,8 +1,8 @@
 """Composición de la shortlist diaria y del primer login para el notebook.
 
-`list_daily_shortlist` valida la configuración de OpenCode, conecta con el Chrome
-que la persona abrió con el script de `open_chrome`, ejecuta el caso de uso y
-cierra la sesión, también cuando algo falla.
+`list_daily_shortlist` valida la configuración de OpenCode si hay clave, conecta
+con el Chrome que la persona abrió con el script de `open_chrome`, ejecuta el
+caso de uso y cierra la sesión, también cuando algo falla.
 `first_login` abre Chrome con el perfil dedicado para iniciar sesión a mano.
 Ninguno lee `.env` ni el entorno: los ajustes de OpenCode llegan por parámetro.
 Los errores conocidos llegan como `DailyShortlistError` con su mensaje;
@@ -66,7 +66,8 @@ def list_daily_shortlist(
 ) -> Shortlist:
     """Ejecuta la shortlist diaria con Chrome y devuelve la lista de ofertas.
 
-    La configuración de OpenCode se valida antes de conectar con Chrome. La
+    Sin `OPENCODE_API_KEY` la memoria semántica queda desactivada. Con clave, la
+    configuración de OpenCode se valida antes de conectar con Chrome. La
     sesión se cierra siempre que se abrió, salvo ante una señal de riesgo:
     entonces Chrome queda abierto para que la persona resuelva la verificación. Un error
     conocido sale con su mensaje; uno técnico sale con `_GENERIC_MESSAGE`, sin
@@ -77,7 +78,7 @@ def list_daily_shortlist(
     como ocurre en el kernel de Jupyter. El hilo no hereda ese loop.
     """
     try:
-        ai = AiSettings.from_env(environ)
+        ai = AiSettings.optional_from_env(environ)
         with ThreadPoolExecutor(max_workers=1) as pool:
             future = pool.submit(
                 _run_with_chrome,
@@ -97,7 +98,7 @@ def list_daily_shortlist(
 
 def _run_with_chrome(
     *,
-    ai: AiSettings,
+    ai: AiSettings | None,
     profile_path: Path,
     criteria_path: Path,
     data_dir: Path,

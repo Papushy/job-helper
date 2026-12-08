@@ -1,9 +1,14 @@
 """Extracción pura de tarjetas mínimas de ofertas desde el HTML de LinkedIn.
 
 Dominio sin entrada ni salida; solo biblioteca estándar. Una tarjeta es un
-elemento `li`, `article`, `div` o `section` que contiene un enlace
-`/jobs/view/<id>`, no anidado en otra tarjeta; se usa la más interna. Se
-prefiere enlace + texto visible a CSS frágil; se ignora `script`/`style`/
+elemento `li`, `article`, `div` o `section` con una de dos formas:
+
+- su `componentkey` es `job-card-component-ref-<id>`, con `<id>` numérico; los
+  enlaces y `componentkey` de su interior no abren otra tarjeta;
+- fuera de las anteriores, contiene un enlace `/jobs/view/<id>`; se usa la más
+  interna.
+
+Se prefiere atributo o enlace + texto visible a CSS frágil; se ignora `script`/`style`/
 `noscript`, `aria-hidden`, `hidden`, `display:none` y `type=hidden`. Se
 recogen solo los campos mínimos (`linkedin_id`, `title`, `company`,
 `location`); `modality` es `unknown`. No se importa Playwright.
@@ -26,6 +31,7 @@ _VIEW_PATH_RE: Final = re.compile(r"/jobs/view/(?P<id>[^/?#\s]+)")
 _SCHEME_RE: Final = re.compile(r"^(?P<scheme>[a-zA-Z][a-zA-Z0-9+.\-]*):")
 _ALLOWED_SCHEMES: Final = frozenset({"http", "https"})
 _WHITESPACE_RE: Final = re.compile(r"\s+")
+_CARD_KEY_RE: Final = re.compile(r"job-card-component-ref-(?P<id>[0-9]+)")
 
 _ANCHOR_TAG: Final = "a"
 _CARD_TAGS: Final = frozenset({"li", "article", "div", "section"})
@@ -137,7 +143,10 @@ def jobs_view_url(linkedin_id: str) -> str:
 def extract_job_cards(html: str) -> tuple[JobOffer, ...]:
     """Extrae tarjetas mínimas del HTML, en orden del documento, sin repetir id.
 
-    Tarjeta mínima: `linkedin_id`, `title` (primera línea visible dentro del
+    Tarjeta `componentkey`: `title`, `company` y `location` son las tres
+    primeras líneas visibles distintas; sin texto visible→descartada.
+
+    Tarjeta con enlace: `linkedin_id`, `title` (primera línea visible dentro del
     enlace `/jobs/view/<id>`, si no hay, primera línea de la tarjeta),
     `company` (primera línea visible fuera de enlace distinta del título; `""`
     si no hay), `location` (siguiente línea visible fuera de enlace distinta de
@@ -314,13 +323,30 @@ def _nearest_card(node: _Node) -> _Node | None:
     return None
 
 
+def _card_key_id(node: _Node) -> str | None:
+    if node.tag not in _CARD_TAGS:
+        return None
+    match = _CARD_KEY_RE.fullmatch(node.attrs.get("componentkey") or "")
+    return match.group("id") if match else None
+
+
+def _outermost_key_card(node: _Node) -> _Node | None:
+    found: _Node | None = None
+    current: _Node | None = node
+    while current is not None:
+        if _card_key_id(current) is not None:
+            found = current
+        current = current.parent
+    return found
+
+
 def _find_cards(root: _Node) -> list[_Node]:
     cards: list[_Node] = []
     seen: set[int] = set()
     for node in _walk(root):
-        if _view_id_of_anchor(node) is None:
-            continue
-        card = _nearest_card(node)
+        card = _outermost_key_card(node)
+        if card is None and _view_id_of_anchor(node) is not None:
+            card = _nearest_card(node)
         if card is None or id(card) in seen:
             continue
         seen.add(id(card))
@@ -373,21 +399,28 @@ def _collect_lines(card: _Node, view_anchor_id: str) -> list[_Line]:
 
 
 def _card_to_offer(card: _Node) -> JobOffer | None:
-    view_id = _first_view_id(card)
+    key_id = _card_key_id(card)
+    view_id = key_id or _first_view_id(card)
     if view_id is None:
         return None
     lines = _collect_lines(card, view_id)
 
-    in_view = [line.text for line in lines if line.in_view_anchor]
-    if in_view:
-        title = in_view[0]
-    elif lines:
-        title = lines[0].text
+    if key_id is not None:
+        texts = list(dict.fromkeys(line.text for line in lines))
+        if not texts:
+            return None
+        title, candidates = texts[0], texts[1:]
     else:
-        title = ""
+        in_view = [line.text for line in lines if line.in_view_anchor]
+        if in_view:
+            title = in_view[0]
+        elif lines:
+            title = lines[0].text
+        else:
+            title = ""
+        outside = [line.text for line in lines if not line.in_anchor]
+        candidates = [text for text in outside if text != title]
 
-    outside = [line.text for line in lines if not line.in_anchor]
-    candidates = [text for text in outside if text != title]
     company = candidates[0] if candidates else ""
     location = next((text for text in candidates[1:] if text != company), None)
 

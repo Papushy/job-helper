@@ -26,6 +26,7 @@ from job_helper.infrastructure.ai.semantic_memory import (
     PROFILE_USER_ID,
     AiSettings,
     AiSettingsError,
+    DisabledSemanticMemory,
     Mem0SemanticMemory,
     SemanticMemoryError,
     build_mem0_memory,
@@ -855,3 +856,40 @@ def test_fallo_al_listar_no_expone_clave() -> None:
     rendered = "".join(traceback.format_exception(excinfo.value))
     for text in (str(excinfo.value), repr(excinfo.value), rendered):
         assert FAKE_KEY not in text
+
+
+@pytest.mark.parametrize("env", [{}, {"OPENCODE_API_KEY": "  "}])
+def test_optional_from_env_sin_clave_devuelve_none(env: dict[str, str]) -> None:
+    """RF-03 y CB-01: sin clave no se exige ninguna otra variable."""
+    assert AiSettings.optional_from_env(env) is None
+    assert (
+        AiSettings.optional_from_env({**env, "OPENCODE_BASE_URL": "no-es-url"}) is None
+    )
+
+
+def test_optional_from_env_con_clave_lee_como_from_env() -> None:
+    """RF-04: con clave, los ajustes son los de `from_env`."""
+    env = {
+        "OPENCODE_API_KEY": "clave-ficticia",
+        "OPENCODE_BASE_URL": "https://api.opencode.test/v1",
+        "OPENCODE_CHAT_MODEL": "modelo-ficticio",
+    }
+
+    assert AiSettings.optional_from_env(env) == AiSettings.from_env(env)
+
+
+@pytest.mark.parametrize("base_url", ["", "no-es-url"])
+def test_optional_from_env_con_clave_valida_la_url(base_url: str) -> None:
+    """RF-04: con clave, una URL ausente o no válida nombra la variable."""
+    env = {"OPENCODE_API_KEY": "clave-ficticia", "OPENCODE_BASE_URL": base_url}
+
+    with pytest.raises(AiSettingsError, match="OPENCODE_BASE_URL"):
+        AiSettings.optional_from_env(env)
+
+
+def test_memoria_desactivada_no_olvida_ninguna_oferta() -> None:
+    """RF-03: la memoria desactivada no guarda nada, así que no hay qué borrar."""
+    memory = DisabledSemanticMemory()
+    memory.remember_profile("perfil ficticio")
+
+    assert memory.forget_offers_saved_before(datetime.now(timezone.utc)) == 0

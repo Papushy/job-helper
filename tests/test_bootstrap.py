@@ -23,9 +23,15 @@ from job_helper.application.build_daily_shortlist import BuildDailyShortlistComm
 from job_helper.bootstrap import build_daily_shortlist_service
 from job_helper.bootstrap import daily_shortlist as bootstrap_module
 from job_helper.bootstrap import purge_old_offers as purge_module
+from job_helper.domain.job_offer import JobOffer
+from job_helper.domain.modality import Modality
+from job_helper.domain.offer_state import OfferState
+from job_helper.domain.shortlist import Shortlist
+from job_helper.infrastructure.ai.offer_state import SqliteOfferStateStore
 from job_helper.infrastructure.ai.semantic_memory import (
     MEM0_HISTORY_FILE,
     AiSettings,
+    DisabledSemanticMemory,
     Mem0SemanticMemory,
 )
 from job_helper.infrastructure.storage.profile import ProfileLoadError
@@ -252,6 +258,80 @@ def test_memory_is_the_mem0_adapter(
     _build(tmp_path, FakePage())
 
     assert isinstance(captured["memory"], Mem0SemanticMemory)
+
+
+def test_sin_ai_la_ejecucion_diaria_termina_sin_mem0(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mem0_calls: list[tuple[tuple[Any, ...], dict[str, Any]]],
+    no_network: None,
+) -> None:
+    """Escenario 4, RF-03 y RF-11: lista y marcas `visto`, sin Mem0 ni sus ficheros."""
+    offer = JobOffer(
+        linkedin_id="1001",
+        title="Oferta ficticia",
+        company="Empresa Ficticia S.L.",
+        modality=Modality.REMOTE,
+        url="https://www.linkedin.com/jobs/view/1001",
+        location="Madrid",
+        description="Descripción ficticia.",
+    )
+
+    class FakeOffers:
+        def __init__(self, page: Any) -> None:
+            pass
+
+        def collect_offers(
+            self, steps: Any, *, budget: Any, **_: Any
+        ) -> tuple[tuple[JobOffer, ...], Any]:
+            return (offer,), budget
+
+    captured: dict[str, Any] = {}
+    original = bootstrap_module.build_daily_shortlist
+
+    def spy(**kwargs: Any) -> Any:
+        captured.update(kwargs)
+        return original(**kwargs)
+
+    monkeypatch.setattr(bootstrap_module, "build_daily_shortlist", spy)
+    monkeypatch.setattr(bootstrap_module, "LinkedInJobSearch", FakeOffers)
+    marks: list[tuple[str, OfferState]] = []
+    mark_state = SqliteOfferStateStore.mark_state
+
+    def spy_mark(store: Any, linkedin_id: str, state: OfferState) -> None:
+        marks.append((linkedin_id, state))
+        mark_state(store, linkedin_id, state)
+
+    monkeypatch.setattr(SqliteOfferStateStore, "mark_state", spy_mark)
+    criteria = (REPO_ROOT / "criteria.example.yaml").read_text(encoding="utf-8")
+    (tmp_path / "criteria.yaml").write_text(
+        criteria.replace("fit_threshold: 70", "fit_threshold: 0"), encoding="utf-8"
+    )
+    (tmp_path / "profile.md").write_text(
+        "## Dominado\nPython\n\n## En aprendizaje\nGo\n\n## Notas\nFicticio.\n",
+        encoding="utf-8",
+    )
+    data_dir = tmp_path / "data"
+    service = build_daily_shortlist_service(
+        page=FakePage(),
+        profile_path=tmp_path / "profile.md",
+        criteria_path=tmp_path / "criteria.yaml",
+        data_dir=data_dir,
+        ai=None,
+    )
+
+    result = service(BuildDailyShortlistCommand())
+
+    assert isinstance(result, Shortlist)
+    assert [entry.linkedin_id for entry in result.offers] == ["1001"]
+    assert isinstance(captured["memory"], DisabledSemanticMemory)
+    assert marks == [(offer.linkedin_id, OfferState.VISTO)]
+    states = SqliteOfferStateStore(data_dir / "offer-state.sqlite")
+    assert states.load_known_ids() == frozenset({offer.linkedin_id})
+    states.close()
+    assert mem0_calls == []
+    for name in ("mem0", MEM0_HISTORY_FILE, "mem0-qdrant"):
+        assert not (data_dir / name).exists()
 
 
 # --- Ronda 2: borrado manual (`build_purge_old_offers_service`, RF-06, RF-03) ---
