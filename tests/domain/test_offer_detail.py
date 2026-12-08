@@ -511,3 +511,9 @@ def test_empty_detail_defaults_for_signals_and_size() -> None:
 
     assert detail.company_trust_signals == ()
     assert detail.company_size is None
+
+
+def test_detail_reads_the_current_linkedin_description_heading() -> None:
+    html = "<h2>Acerca del empleo</h2><p>Diseñar APIs.</p><h2>Más empleos</h2>"
+
+    assert extract_offer_detail(html).description == "Diseñar APIs."
