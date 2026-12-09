@@ -1,10 +1,10 @@
 """Composición de la shortlist diaria y del primer login para el notebook.
 
-`list_daily_shortlist` valida la configuración de OpenCode si hay clave, conecta
-con el Chrome que la persona abrió con el script de `open_chrome`, ejecuta el
-caso de uso y cierra la sesión, también cuando algo falla.
+`list_daily_shortlist` valida la configuración de la memoria si hay
+`OLLAMA_BASE_URL`, conecta con el Chrome que la persona abrió con el script de
+`open_chrome`, ejecuta el caso de uso y cierra la sesión, también cuando algo falla.
 `first_login` abre Chrome con el perfil dedicado para iniciar sesión a mano.
-Ninguno lee `.env` ni el entorno: los ajustes de OpenCode llegan por parámetro.
+Ninguno lee `.env` ni el entorno: `environ` llega por parámetro.
 Los errores conocidos llegan como `DailyShortlistError` con su mensaje;
 cualquier otro se sustituye por un texto genérico fijo, sin la causa ni valores
 internos.
@@ -21,7 +21,10 @@ from job_helper.application.build_daily_shortlist import BuildDailyShortlistComm
 from job_helper.application.run_brake import RiskDetectedError, RunBlockedError
 from job_helper.bootstrap.daily_shortlist import build_daily_shortlist_service
 from job_helper.domain.shortlist import Shortlist
-from job_helper.infrastructure.ai.semantic_memory import AiSettings, AiSettingsError
+from job_helper.infrastructure.ai.semantic_memory import (
+    MemorySettings,
+    MemorySettingsError,
+)
 from job_helper.infrastructure.browser.chrome_session import ChromeSession
 from job_helper.infrastructure.storage.criteria import CriteriaLoadError
 from job_helper.infrastructure.storage.profile import ProfileLoadError
@@ -44,7 +47,7 @@ _KNOWN_ERRORS: tuple[type[Exception], ...] = (
     RiskDetectedError,
     ProfileLoadError,
     CriteriaLoadError,
-    AiSettingsError,
+    MemorySettingsError,
     BrowserSessionError,
 )
 
@@ -66,8 +69,8 @@ def list_daily_shortlist(
 ) -> Shortlist:
     """Ejecuta la shortlist diaria con Chrome y devuelve la lista de ofertas.
 
-    Sin `OPENCODE_API_KEY` la memoria semántica queda desactivada. Con clave, la
-    configuración de OpenCode se valida antes de conectar con Chrome. La
+    Sin `OLLAMA_BASE_URL` la memoria semántica queda desactivada. Con valor, la
+    configuración de la memoria se valida antes de conectar con Chrome. La
     sesión se cierra siempre que se abrió, salvo ante una señal de riesgo:
     entonces Chrome queda abierto para que la persona resuelva la verificación. Un error
     conocido sale con su mensaje; uno técnico sale con `_GENERIC_MESSAGE`, sin
@@ -78,11 +81,11 @@ def list_daily_shortlist(
     como ocurre en el kernel de Jupyter. El hilo no hereda ese loop.
     """
     try:
-        ai = AiSettings.optional_from_env(environ)
+        memory_settings = MemorySettings.optional_from_env(environ)
         with ThreadPoolExecutor(max_workers=1) as pool:
             future = pool.submit(
                 _run_with_chrome,
-                ai=ai,
+                memory_settings=memory_settings,
                 profile_path=profile_path,
                 criteria_path=criteria_path,
                 data_dir=data_dir,
@@ -98,7 +101,7 @@ def list_daily_shortlist(
 
 def _run_with_chrome(
     *,
-    ai: AiSettings | None,
+    memory_settings: MemorySettings | None,
     profile_path: Path,
     criteria_path: Path,
     data_dir: Path,
@@ -118,7 +121,7 @@ def _run_with_chrome(
             profile_path=profile_path,
             criteria_path=criteria_path,
             data_dir=data_dir,
-            ai=ai,
+            memory_settings=memory_settings,
         )
         return daily(BuildDailyShortlistCommand())
     except RiskDetectedError:

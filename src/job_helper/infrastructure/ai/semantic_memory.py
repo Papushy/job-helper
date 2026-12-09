@@ -1,107 +1,131 @@
-"""Memoria semántica con Mem0: perfil y ofertas puntuadas, con la API de OpenCode.
+"""Memoria semántica con Mem0: perfil y ofertas puntuadas, con Ollama local.
 
-Los embeddings van a la API de OpenCode y el chat de Mem0 no se usa: Mem0 se
-llama sin inferencia. Los vectores van a una instancia de Qdrant propia,
-separada del RAG de documentación. El contacto de contratación no entra en
-ningún texto que se envíe o se guarde.
+Los embeddings los calcula Ollama en la máquina de la persona y Mem0 se llama
+sin inferencia. Los vectores van a una instancia de Qdrant propia, separada del
+RAG de documentación. El contacto de contratación no entra en ningún texto que
+se guarde.
 
-La memoria es opcional: sin `OPENCODE_API_KEY`, `DisabledSemanticMemory` ocupa
+La memoria es opcional: sin `OLLAMA_BASE_URL`, `DisabledSemanticMemory` ocupa
 su lugar y no guarda ni envía nada.
 """
 
 from __future__ import annotations
 
+import logging
 import os
+import re
 import sqlite3
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 from urllib.parse import urlparse
 
-from job_helper.application.semantic_memory import OfferMemory
+from job_helper.application.semantic_memory import OfferMemory, SemanticMemory
 
 if TYPE_CHECKING:
     from mem0 import Memory
 
-DEFAULT_CHAT_MODEL = "opencode-go/hy4-flash"
 DEFAULT_QDRANT_URL = "http://127.0.0.1:6334"
-EMBEDDING_MODEL = "text-embedding-3-small"
-EMBEDDING_DIMS = 1536
-COLLECTION_NAME = "job_helper_memory"
+DEFAULT_EMBEDDING_MODEL = "nomic-embed-text"
+DEFAULT_EMBEDDING_DIMS = 768
+COLLECTION_PREFIX = "job_helper_memory"
+# Mem0 construye un cliente de chat aunque nada lo llame: va a un endpoint
+# compatible de Ollama con una clave de relleno que no es un secreto.
+CHAT_MODEL = "llama3.2"
+PLACEHOLDER_KEY = "not-a-secret"
 PROFILE_USER_ID = "job-helper-profile"
 OFFERS_USER_ID = "job-helper-offers"
 MEM0_SUBDIR = "mem0"
 MEM0_HISTORY_FILE = "mem0_history.db"
+MEMORY_LOGGER_NAME = "job_helper.memory"
 # Tope de `get_all` de Mem0: no pagina, así que el borrado lista hasta este número.
 _LIST_LIMIT = 10_000
 
 
-class AiSettingsError(Exception):
-    """Falta una variable de la API de OpenCode. Nombra la variable, no su valor."""
+class MemorySettingsError(Exception):
+    """Una variable de la memoria falta o no es válida. No incluye su valor."""
 
 
 class SemanticMemoryError(Exception):
-    """Error técnico de la memoria. No incluye la clave, el perfil ni la oferta."""
+    """Error técnico de la memoria. No incluye perfil, oferta ni configuración."""
 
 
 @dataclass(frozen=True, slots=True)
-class AiSettings:
-    """Configuración de la API de OpenCode y de Qdrant para la memoria.
-
-    La clave va con `repr=False` para que no aparezca en logs ni en errores.
-    """
+class MemorySettings:
+    """Configuración de Ollama (embeddings) y de Qdrant para la memoria."""
 
     base_url: str
-    api_key: str = field(repr=False)
-    chat_model: str = DEFAULT_CHAT_MODEL
-    embedding_model: str = field(default=EMBEDDING_MODEL, init=False)
+    embedding_model: str = DEFAULT_EMBEDDING_MODEL
+    embedding_dims: int = DEFAULT_EMBEDDING_DIMS
     qdrant_url: str = DEFAULT_QDRANT_URL
 
     def __post_init__(self) -> None:
-        """Valida las URLs antes de que cualquier caso de uso abra LinkedIn.
+        """Valida los ajustes antes de que cualquier caso de uso abra LinkedIn.
 
-        La validación no abre red: solo mira el esquema y el host. Los mensajes
-        nombran el campo y nunca su valor.
+        La validación no abre red. Los mensajes nombran el campo y nunca su valor.
         """
         if not _is_http_url(self.base_url):
-            raise AiSettingsError(
-                "OPENCODE_BASE_URL no es una URL http o https válida."
+            raise MemorySettingsError(
+                "OLLAMA_BASE_URL no es una URL http o https válida."
             )
         if not _is_http_url(self.qdrant_url):
-            raise AiSettingsError("qdrant_url no es una URL http o https válida.")
+            raise MemorySettingsError("qdrant_url no es una URL http o https válida.")
+        if (
+            isinstance(self.embedding_dims, bool)
+            or not isinstance(self.embedding_dims, int)
+            or self.embedding_dims <= 0
+        ):
+            raise MemorySettingsError("OLLAMA_EMBEDDING_DIMS no es un entero positivo.")
 
     @classmethod
-    def from_env(cls, environ: Mapping[str, str] | None = None) -> AiSettings:
-        """Lee `OPENCODE_BASE_URL`, `OPENCODE_API_KEY` y `OPENCODE_CHAT_MODEL`.
+    def from_env(cls, environ: Mapping[str, str] | None = None) -> MemorySettings:
+        """Lee `OLLAMA_BASE_URL`, `OLLAMA_EMBEDDING_MODEL` y `OLLAMA_EMBEDDING_DIMS`.
 
-        `OPENCODE_CHAT_MODEL` vale `opencode-go/hy4-flash` si no se define.
+        El modelo vale `nomic-embed-text` y las dimensiones 768 si faltan o
+        están en blanco.
         """
         env = os.environ if environ is None else environ
-        base_url = _required(env, "OPENCODE_BASE_URL")
-        api_key = _required(env, "OPENCODE_API_KEY")
-        chat_model = env.get("OPENCODE_CHAT_MODEL", "").strip() or DEFAULT_CHAT_MODEL
-        return cls(base_url=base_url, api_key=api_key, chat_model=chat_model)
+        base_url = _required(env, "OLLAMA_BASE_URL")
+        model = env.get("OLLAMA_EMBEDDING_MODEL", "").strip() or DEFAULT_EMBEDDING_MODEL
+        raw_dims = env.get("OLLAMA_EMBEDDING_DIMS", "").strip()
+        if not raw_dims:
+            dims = DEFAULT_EMBEDDING_DIMS
+        elif raw_dims.isascii() and raw_dims.isdecimal():
+            dims = int(raw_dims)
+        else:
+            raise MemorySettingsError("OLLAMA_EMBEDDING_DIMS no es un entero positivo.")
+        return cls(base_url=base_url, embedding_model=model, embedding_dims=dims)
 
     @classmethod
     def optional_from_env(
         cls, environ: Mapping[str, str] | None = None
-    ) -> AiSettings | None:
-        """Devuelve `None` si `OPENCODE_API_KEY` falta o está en blanco.
+    ) -> MemorySettings | None:
+        """Devuelve `None` si `OLLAMA_BASE_URL` falta o está en blanco.
 
-        Con clave, lee y valida como `from_env`.
+        Con valor, lee y valida como `from_env`.
         """
         env = os.environ if environ is None else environ
-        if not env.get("OPENCODE_API_KEY", "").strip():
+        if not env.get("OLLAMA_BASE_URL", "").strip():
             return None
         return cls.from_env(env)
+
+
+def collection_name(settings: MemorySettings) -> str:
+    """Nombre de la colección de Qdrant: `job_helper_memory_<modelo>_<dims>`.
+
+    El modelo va en minúsculas y cada carácter fuera de `a-z`, `0-9` y `-` se
+    sustituye por `_`.
+    """
+    model = re.sub(r"[^a-z0-9-]", "_", settings.embedding_model.lower())
+    return f"{COLLECTION_PREFIX}_{model}_{settings.embedding_dims}"
 
 
 def _required(env: Mapping[str, str], name: str) -> str:
     value = env.get(name, "").strip()
     if not value:
-        raise AiSettingsError(f"Falta la variable {name}.")
+        raise MemorySettingsError(f"Falta la variable {name}.")
     return value
 
 
@@ -185,7 +209,7 @@ class Mem0SemanticMemory:
     def remember_offer(self, record: OfferMemory) -> None:
         """Guarda la oferta puntuada, sin contacto de contratación.
 
-        A la API de OpenCode van solo el título y la descripción, en el texto.
+        Al texto van solo el título y la descripción, en el texto.
         El ID de LinkedIn, la empresa, la URL, el total y la fecha de guardado
         (`saved_at`, UTC, ISO 8601) van como metadatos locales de Mem0.
         """
@@ -260,6 +284,61 @@ class Mem0SemanticMemory:
             connection.close()
 
 
+class BestEffortSemanticMemory:
+    """Envuelve una memoria y deja de guardar tras el primer fallo.
+
+    `remember_profile` y `remember_offer` delegan; ante `SemanticMemoryError`
+    emiten un solo aviso (solo el tipo de error) y pasan a no hacer nada. El
+    borrado delega sin capturar. Una instancia vale para una ejecución.
+    """
+
+    def __init__(
+        self, inner: SemanticMemory, *, logger: logging.Logger | None = None
+    ) -> None:
+        self._inner = inner
+        self._logger = (
+            logger if logger is not None else logging.getLogger(MEMORY_LOGGER_NAME)
+        )
+        self._failed = False
+
+    def remember_profile(self, text: str) -> None:
+        """Guarda el perfil o, si falla, omite la memoria el resto de la ejecución."""
+        if self._failed:
+            return
+        try:
+            self._inner.remember_profile(text)
+        except SemanticMemoryError as error:
+            self._degrade(error)
+
+    def remember_offer(self, record: OfferMemory) -> None:
+        """Guarda la oferta o, si falla, omite la memoria el resto de la ejecución."""
+        if self._failed:
+            return
+        try:
+            self._inner.remember_offer(record)
+        except SemanticMemoryError as error:
+            self._degrade(error)
+
+    def forget_offers_saved_before(self, cutoff: datetime) -> int:
+        """Delega en la memoria envuelta; sus fallos salen como error."""
+        return self._inner.forget_offers_saved_before(cutoff)
+
+    def _degrade(self, error: SemanticMemoryError) -> None:
+        self._failed = True
+        warn_memory_unavailable(self._logger, error)
+
+
+def warn_memory_unavailable(logger: logging.Logger, error: SemanticMemoryError) -> None:
+    """Avisa de que la memoria no está disponible y se omite en esta ejecución.
+
+    Solo lleva el texto del error de la memoria, que ya se limita al tipo de
+    excepción.
+    """
+    logger.warning(
+        "Memoria semántica no disponible; se omite en esta ejecución. %s", error
+    )
+
+
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -294,7 +373,7 @@ def _saved_at(item: Mapping[str, Any]) -> datetime | None:
 
 
 def _offer_text(record: OfferMemory) -> str:
-    """Texto de la oferta que se envía a la API: solo título y descripción."""
+    """Texto de la oferta que se guarda: solo título y descripción."""
     description = record.description or "Sin descripción."
     return "\n".join([f"Título: {record.title}", f"Descripción: {description}"])
 
@@ -316,18 +395,20 @@ def _stored_or_raise(result: Any, subject: str) -> None:
         )
 
 
-def build_mem0_memory(settings: AiSettings, *, data_dir: Path) -> Memory:
-    """Construye Mem0 con la API de OpenCode para la configuración del chat
-    y los embeddings, y Qdrant.
+def build_mem0_memory(settings: MemorySettings, *, data_dir: Path) -> Memory:
+    """Construye Mem0 con el embedder `ollama` y Qdrant.
 
     La carpeta de Mem0 (`config.json` y el resto de sus artefactos) es
-    `data_dir/mem0` y el historial es `data_dir/MEM0_HISTORY_FILE` (RF-03,
-    RF-24). Ninguno cae en `~/.mem0/` ni en el directorio de trabajo. La
-    telemetría se desactiva (RF-25).
+    `data_dir/mem0` y el historial es `data_dir/MEM0_HISTORY_FILE`. Ninguno cae
+    en `~/.mem0/` ni en el directorio de trabajo. La telemetría se desactiva.
+
+    El chat de Mem0 no se usa, pero Mem0 lo construye: va con el proveedor
+    `openai` apuntando a `<OLLAMA_BASE_URL>/v1` y una clave de relleno.
 
     `data_dir` debe ser absoluto. Si no se puede crear la carpeta, el `OSError`
     se relanza como `SemanticMemoryError` sin la ruta y sin causa encadenada
-    (`from None`).
+    (`from None`); igual cualquier fallo de `Memory.from_config` (Ollama o
+    Qdrant caídos, modelo ausente), con solo el tipo de error.
     """
     if not data_dir.is_absolute():
         raise SemanticMemoryError("La carpeta de datos de la memoria no es absoluta.")
@@ -340,31 +421,39 @@ def build_mem0_memory(settings: AiSettings, *, data_dir: Path) -> Memory:
         ) from None
     memory_class = _load_mem0_class(mem0_dir)
 
-    api = {"api_key": settings.api_key, "openai_base_url": settings.base_url}
     config = {
         "history_db_path": str(data_dir / MEM0_HISTORY_FILE),
         "llm": {
             "provider": "openai",
-            "config": {"model": settings.chat_model, **api},
+            "config": {
+                "model": CHAT_MODEL,
+                "api_key": PLACEHOLDER_KEY,
+                "openai_base_url": f"{settings.base_url.rstrip('/')}/v1",
+            },
         },
         "embedder": {
-            "provider": "openai",
+            "provider": "ollama",
             "config": {
                 "model": settings.embedding_model,
-                "embedding_dims": EMBEDDING_DIMS,
-                **api,
+                "ollama_base_url": settings.base_url,
+                "embedding_dims": settings.embedding_dims,
             },
         },
         "vector_store": {
             "provider": "qdrant",
             "config": {
-                "collection_name": COLLECTION_NAME,
-                "embedding_model_dims": EMBEDDING_DIMS,
+                "collection_name": collection_name(settings),
+                "embedding_model_dims": settings.embedding_dims,
                 "url": settings.qdrant_url,
             },
         },
     }
-    return memory_class.from_config(config)
+    try:
+        return memory_class.from_config(config)
+    except Exception as cause:
+        raise SemanticMemoryError(
+            f"La memoria semántica no pudo construirse ({type(cause).__name__})."
+        ) from None
 
 
 def _load_mem0_class(mem0_dir: Path) -> type[Memory]:

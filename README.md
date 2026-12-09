@@ -1,6 +1,6 @@
 # job-helper
 
-job-helper es una ayuda personal para la búsqueda de empleo. Recoge ofertas de LinkedIn desde un Chrome controlado por CDP, las puntúa de forma determinista contra el perfil de la persona y le deja cada día una shortlist de hasta cinco ofertas. Puede guardar además una memoria semántica con Mem0, que es opcional y se activa con `OPENCODE_API_KEY`: sus embeddings usan la API de OpenCode y Mem0 se llama sin inferencia, así que no extrae hechos ni usa el chat al guardar. La forma normal de listar las ofertas es el notebook `notebooks/daily_shortlist.ipynb`, de Jupyter. El paquete Python está en `src/job_helper/`, y las capas y sus fronteras están en `docs/ARCHITECTURE.md`.
+job-helper es una ayuda personal para la búsqueda de empleo. Recoge ofertas de LinkedIn desde un Chrome controlado por CDP, las puntúa de forma determinista contra el perfil de la persona y le deja cada día una shortlist de hasta cinco ofertas. Puede guardar además una memoria semántica con Mem0, que es opcional y se activa con `OLLAMA_BASE_URL`: sus embeddings los calcula Ollama en local y Mem0 se llama sin inferencia, así que no extrae hechos. Ningún dato sale de la máquina, salvo que `OLLAMA_BASE_URL` apunte a un host remoto. La forma normal de listar las ofertas es el notebook `notebooks/daily_shortlist.ipynb`, de Jupyter. El paquete Python está en `src/job_helper/`, y las capas y sus fronteras están en `docs/ARCHITECTURE.md`.
 
 ## Inicio rápido
 
@@ -56,17 +56,18 @@ Los comandos son de PowerShell, en Windows, y se ejecutan desde la raíz del pro
 
 ## Memoria semántica (opcional)
 
-La memoria guarda en Qdrant, en local, el texto del perfil y de cada oferta evaluada, con embeddings de la API de OpenCode. La puntuación y la lista no dependen de ella. La activa `OPENCODE_API_KEY`:
+La memoria guarda en Qdrant, en local, el texto del perfil y de cada oferta evaluada, con embeddings que calcula Ollama en tu equipo. La puntuación y la lista no dependen de ella. La activa `OLLAMA_BASE_URL`:
 
-- **Sin clave** (ausente o en blanco): la ejecución diaria termina completa, devuelve la lista y marca las ofertas como `visto`. No necesita `.env`, Docker ni Qdrant, no envía el perfil ni las ofertas a OpenCode y no crea `data/mem0/`, `data/mem0_history.db` ni `data/mem0-qdrant/`.
-- **Con clave:** `OPENCODE_BASE_URL` es obligatoria. Si falta o no es válida, la ejecución para antes de conectar con Chrome y el mensaje nombra la variable.
+- **Sin `OLLAMA_BASE_URL`** (ausente o en blanco): la ejecución diaria termina completa, devuelve la lista y marca las ofertas como `visto`. No necesita `.env`, Ollama, Docker ni Qdrant y no crea `data/mem0/`, `data/mem0_history.db` ni `data/mem0-qdrant/`.
+- **Con `OLLAMA_BASE_URL`:** si no es una URL http o https válida, la ejecución para antes de conectar con Chrome y el mensaje nombra la variable. Las otras dos variables son opcionales: `OLLAMA_EMBEDDING_MODEL` (por defecto `nomic-embed-text`) y `OLLAMA_EMBEDDING_DIMS` (por defecto `768`, un entero positivo).
+- **Ollama o Qdrant no responden:** la ejecución no se detiene. Devuelve la lista con un aviso de memoria no disponible y omite la memoria en esa ejecución.
 
-Antes de usar la memoria con datos reales, verifica el contrato de encargo con la API de OpenCode (ver «Datos locales y borrado»). La API cobra por uso.
+Los embeddings no salen de la máquina mientras `OLLAMA_BASE_URL` apunte a tu equipo (por ejemplo, `http://127.0.0.1:11434`). No hay coste de API. La colección de Qdrant lleva en el nombre el modelo y las dimensiones: si los cambias, se crea una colección nueva y los vectores anteriores no se migran.
 
 Para activarla:
 
-1. Instala Docker y consigue una clave de la API de OpenCode.
-2. Crea el `.env` y rellena `OPENCODE_API_KEY` y `OPENCODE_BASE_URL`. `.env.example` trae solo los nombres de las variables.
+1. Instala Docker y Ollama, y descarga el modelo de embeddings con `ollama pull nomic-embed-text`.
+2. Crea el `.env` y rellena `OLLAMA_BASE_URL`, y si quieres `OLLAMA_EMBEDDING_MODEL` y `OLLAMA_EMBEDDING_DIMS`. `.env.example` trae solo los nombres de las variables.
 
    ```powershell
    if (-not (Test-Path .env)) { Copy-Item .env.example .env }
@@ -126,7 +127,7 @@ Abre `notebooks/daily_shortlist.ipynb` y ejecuta las celdas en orden, de arriba 
 
 1. **Preparar el entorno.** La celda comprueba que existen `profile.md` y `criteria.yaml` en la raíz; si falta alguno, lo nombra.
 2. **Primer login de LinkedIn**, solo si no hay sesión guardada. La celda llama a `bootstrap.first_login()`, que abre Chrome con el perfil dedicado, imprime un aviso y no termina hasta que cierres el navegador. Busca la ventana —puede estar detrás de Jupyter o en otro espacio—, ve a `linkedin.com`, inicia sesión y cierra Chrome por completo. Esa celda solo deja la cookie de sesión en el perfil: no borra la shortlist ni escribe datos.
-3. **Listar las ofertas.** Antes, abre Chrome con el script `open_chrome` (ver «Chrome y sesión de LinkedIn») y no lo cierres mientras usas el listado. La celda llama a `list_daily_shortlist`, de `job_helper.bootstrap`, que valida la configuración de la API de OpenCode si hay clave, se conecta al Chrome abierto en un hilo propio —Jupyter tiene un loop de asyncio donde la API síncrona de Playwright no arranca— y corta la conexión al terminar, también si falla. La conexión no termina Chrome. Si LinkedIn pide verificación, detecta actividad inusual o cierra la sesión, Chrome queda abierto en la página de riesgo hasta que la persona lo cierra (ver «Freno de riesgo y log de ejecuciones»). Puede tardar varios minutos.
+3. **Listar las ofertas.** Antes, abre Chrome con el script `open_chrome` (ver «Chrome y sesión de LinkedIn») y no lo cierres mientras usas el listado. La celda llama a `list_daily_shortlist`, de `job_helper.bootstrap`, que valida la configuración de la memoria si `OLLAMA_BASE_URL` está definida, se conecta al Chrome abierto en un hilo propio —Jupyter tiene un loop de asyncio donde la API síncrona de Playwright no arranca— y corta la conexión al terminar, también si falla. La conexión no termina Chrome. Si LinkedIn pide verificación, detecta actividad inusual o cierra la sesión, Chrome queda abierto en la página de riesgo hasta que la persona lo cierra (ver «Freno de riesgo y log de ejecuciones»). Puede tardar varios minutos.
 4. **Ver el resultado.** La celda muestra las ofertas con sus seis subpuntuaciones, su total y sus señales de confianza, o un mensaje si ninguna supera el umbral.
 
 Los errores conocidos se muestran con su mensaje; los técnicos, con un texto genérico y sin trazas. La sección final «Solución de problemas» del notebook recoge la verificación de LinkedIn, la actividad inusual, la sesión cerrada, el campo obligatorio `preferences.desired_seniority` de `criteria.yaml`, los ficheros ausentes, el error técnico, `data/run-block` y los avisos de Qdrant y TensorFlow Lite.
@@ -152,7 +153,7 @@ from pathlib import Path
 
 from job_helper.application.build_daily_shortlist import BuildDailyShortlistCommand
 from job_helper.bootstrap import build_daily_shortlist_service
-from job_helper.infrastructure.ai.semantic_memory import AiSettings
+from job_helper.infrastructure.ai.semantic_memory import MemorySettings
 from job_helper.infrastructure.browser.chrome_session import ChromeSession
 
 session = ChromeSession()
@@ -163,14 +164,14 @@ try:
         profile_path=Path("profile.md"),
         criteria_path=Path("criteria.yaml"),
         data_dir=Path("data"),
-        ai=AiSettings.optional_from_env(),
+        memory_settings=MemorySettings.optional_from_env(),
     )
     shortlist = daily(BuildDailyShortlistCommand())
 finally:
     session.close()
 ```
 
-`AiSettings.optional_from_env()` devuelve `None` si `OPENCODE_API_KEY` falta o está en blanco. Con clave, lee `OPENCODE_BASE_URL`, `OPENCODE_API_KEY` y `OPENCODE_CHAT_MODEL`, como `AiSettings.from_env()`. Si `OPENCODE_CHAT_MODEL` no se define, vale `opencode-go/hy4-flash`.
+`MemorySettings.optional_from_env()` devuelve `None` si `OLLAMA_BASE_URL` falta o está en blanco. Si está definida, lee también `OLLAMA_EMBEDDING_MODEL` (por defecto `nomic-embed-text`) y `OLLAMA_EMBEDDING_DIMS` (por defecto `768`), como `MemorySettings.from_env()`.
 
 ## Freno de riesgo y log de ejecuciones
 
@@ -197,7 +198,7 @@ Protección de los dos ficheros al escribirlos:
 - `data/mem0/`: la configuración de Mem0. `MEM0_DIR` la fija a esta carpeta, y no a `~/.mem0/`.
 - `data/runs.jsonl` y `data/run-block`: el log de ejecuciones y el fichero de bloqueo.
 
-Con `OPENCODE_API_KEY`, la API de OpenCode recibe el texto del perfil y el título y la descripción de cada oferta evaluada, para los embeddings. Sin clave no recibe nada. El chat no recibe ese texto al guardar, porque Mem0 se llama sin inferencia. El ID, la empresa, la URL y el total de encaje no se envían: se guardan como metadatos locales. El contacto de contratación (`hiring_contact`) no sale de la máquina: no entra en ningún texto enviado, en la memoria, en el estado, en los errores ni en los logs. La telemetría de Mem0 está desactivada en el código. El contrato de encargo con la API de OpenCode está pendiente de verificar y hay que verificarlo antes de usar la memoria con datos reales.
+Con `OLLAMA_BASE_URL`, Ollama recibe el texto del perfil y el título y la descripción de cada oferta evaluada para calcular los embeddings. Si la URL apunta a tu equipo, ningún dato sale de la máquina; si apunta a otro host, ese host recibe los textos y su tratamiento es responsabilidad de quien lo configura. Sin `OLLAMA_BASE_URL` no se calcula nada. Mem0 se llama sin inferencia. El ID, la empresa, la URL y el total de encaje se guardan como metadatos locales. El contacto de contratación (`hiring_contact`) no sale de la máquina: no entra en ningún texto de la memoria, en el estado, en los errores ni en los logs. La telemetría de Mem0 está desactivada en el código.
 
 Plazos de la memoria: cada oferta guardada lleva en sus metadatos locales `saved_at`, la fecha de guardado en UTC. El código aplica estos valores, que quien usa la herramienta tiene pendientes de decidir:
 
@@ -206,18 +207,18 @@ Plazos de la memoria: cada oferta guardada lleva en sus metadatos locales `saved
 
 El perfil en la memoria se reemplaza en cada ejecución. El estado de las ofertas, el log y el fichero de bloqueo se conservan hasta que se borran a mano. No hay borrado automático.
 
-El borrado de ofertas antiguas es una llamada que hace la persona; la shortlist no borra nada. Necesita la memoria configurada: `OPENCODE_API_KEY`, `OPENCODE_BASE_URL` y Qdrant en marcha.
+El borrado de ofertas antiguas es una llamada que hace la persona; la shortlist no borra nada. Necesita la memoria configurada: `OLLAMA_BASE_URL` y Qdrant en marcha.
 
 ```python
 from pathlib import Path
 
 from job_helper.application.purge_old_offers import PurgeOldOffersCommand
 from job_helper.bootstrap import build_purge_old_offers_service
-from job_helper.infrastructure.ai.semantic_memory import AiSettings
+from job_helper.infrastructure.ai.semantic_memory import MemorySettings
 
 purge = build_purge_old_offers_service(
     data_dir=Path("data"),
-    ai=AiSettings.from_env(),
+    memory_settings=MemorySettings.from_env(),
 )
 result = purge(PurgeOldOffersCommand())
 print(result.removed)
@@ -225,7 +226,7 @@ print(result.removed)
 
 `removed` es el número de ofertas suprimidas. Las bloqueadas, las recientes, el perfil y las ofertas sin `saved_at` no cuentan ni se tocan. Las ofertas guardadas antes de esta versión no tienen `saved_at`, así que esta función no las suprime.
 
-Para borrar la memoria entera a mano no hace falta la clave. En PowerShell:
+Para borrar la memoria entera a mano no hace falta Ollama. En PowerShell:
 
 ```powershell
 docker compose -f .mem0/docker-compose.yml down
@@ -243,7 +244,7 @@ Trazas de Langfuse: Langfuse es opcional y job-helper no lo necesita. Quien lo a
 El detalle de una oferta de LinkedIn puede nombrar a las personas de su equipo de contratación. job-helper lee esos nombres y cargos al extraer el detalle de la oferta. Aviso conforme al artículo 14 del RGPD, publicado aquí por ser la información individual desproporcionada (art. 14.5.b RGPD):
 
 - **Responsable:** quien ejecuta job-helper en su equipo. No hay organización detrás.
-- **Destinatarios:** sin memoria semántica, el detalle de las ofertas no se envía a terceros. Con memoria, el título y la descripción de cada oferta evaluada, que pueden mencionar al equipo, se envían a la API de OpenCode como encargada del tratamiento; el contrato de encargo está pendiente de verificar.
+- **Destinatarios:** el detalle de las ofertas no se envía a terceros. Con memoria semántica, el título y la descripción de cada oferta evaluada, que pueden mencionar al equipo, los procesa Ollama en el equipo de quien ejecuta job-helper; no hay encargado del tratamiento por este concepto.
 - **Finalidad:** saber quién contrata antes de decidir si la persona busca o contacta ese perfil, en su propia búsqueda de empleo.
 - **Datos tratados:** nombre y cargo tal como aparecen en la sección pública «Conoce al equipo de contratación» de la oferta. La fuente es la oferta pública de LinkedIn; los datos no se obtienen del interesado.
 - **Base jurídica:** interés legítimo (art. 6.1.f RGPD), con el test de tres partes de `docs/dpia.md`. El análisis es del autor original y quien usa este fork no lo ha revisado.

@@ -1,7 +1,7 @@
-"""Pruebas de la composición `list_daily_shortlist` (issue #28, TASK-05).
+"""Pruebas de la composición `list_daily_shortlist` .
 
 Todo es doble: `ChromeSession`, `build_daily_shortlist_service` y el caso de uso
-no abren navegador ni red. `AiSettings` es el real, porque valida sin red, y el
+no abren navegador ni red. `MemorySettings` es el real, porque valida sin red, y el
 entorno se pasa por parámetro. Como `job_helper.bootstrap` exporta la función
 `list_daily_shortlist` con el mismo nombre que su módulo, el módulo se obtiene
 con `importlib` para poder sustituir sus dependencias.
@@ -21,7 +21,7 @@ from job_helper.application.browser_session import BrowserSessionError
 from job_helper.application.run_brake import RiskDetectedError, RunBlockedError
 from job_helper.domain.risk_signal import RiskSignal
 from job_helper.domain.shortlist import Shortlist
-from job_helper.infrastructure.ai.semantic_memory import AiSettingsError
+from job_helper.infrastructure.ai.semantic_memory import MemorySettingsError
 from job_helper.shared.errors import DomainError, Kind
 
 list_module = importlib.import_module("job_helper.bootstrap.list_daily_shortlist")
@@ -29,17 +29,13 @@ list_daily_shortlist = list_module.list_daily_shortlist
 first_login = list_module.first_login
 DailyShortlistError = list_module.DailyShortlistError
 
-FAKE_BASE_URL = "https://api.opencode.test/v1"
-FAKE_KEY = "clave-ficticia-no-real-28"
+FAKE_BASE_URL = "http://127.0.0.1:11434"
 SECRET_IN_ERROR = "secreto-ficticio-28-en-mensaje-tecnico"
 PAGE = object()
 
 
 def _environ() -> dict[str, str]:
-    return {
-        "OPENCODE_BASE_URL": FAKE_BASE_URL,
-        "OPENCODE_API_KEY": FAKE_KEY,
-    }
+    return {"OLLAMA_BASE_URL": FAKE_BASE_URL}
 
 
 def _paths(tmp_path: Path) -> dict[str, Path]:
@@ -116,8 +112,9 @@ def _reset_fake_chrome(monkeypatch: pytest.MonkeyPatch) -> None:
     FakeChromeSession.fail_on = None
     FakeChromeSession.error = None
     monkeypatch.setattr(list_module, "ChromeSession", FakeChromeSession)
-    monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
-    monkeypatch.delenv("OPENCODE_BASE_URL", raising=False)
+    monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
+    monkeypatch.delenv("OLLAMA_EMBEDDING_MODEL", raising=False)
+    monkeypatch.delenv("OLLAMA_EMBEDDING_DIMS", raising=False)
 
 
 @pytest.fixture
@@ -135,62 +132,58 @@ def service_calls(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 @pytest.mark.parametrize(
     "environ",
-    [
-        {},
-        {"OPENCODE_BASE_URL": FAKE_BASE_URL},
-        {"OPENCODE_API_KEY": "   ", "OPENCODE_BASE_URL": FAKE_BASE_URL},
-    ],
-    ids=["vacio", "sin_clave", "clave_en_blanco"],
+    [{}, {"OLLAMA_BASE_URL": "   "}, {"OLLAMA_BASE_URL": ""}],
+    ids=["vacio", "en_blanco", "cadena_vacia"],
 )
-def test_sin_clave_opencode_ejecuta_sin_memoria(
+def test_sin_url_de_ollama_ejecuta_sin_memoria(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     service_calls: dict[str, Any],
     environ: dict[str, str],
 ) -> None:
-    """Escenario 4 y CB-01: sin clave en `environ`, `ai` es `None` y se ejecuta."""
-    # La clave de `os.environ` no cuenta cuando llega un `environ`.
-    monkeypatch.setenv("OPENCODE_API_KEY", FAKE_KEY)
+    """Escenario 1 y CB-01: sin URL en `environ`, no hay ajustes y se ejecuta."""
+    # La URL de `os.environ` no cuenta cuando llega un `environ`.
+    monkeypatch.setenv("OLLAMA_BASE_URL", FAKE_BASE_URL)
 
     list_daily_shortlist(environ=environ, **_paths(tmp_path))
 
-    assert service_calls["kwargs"]["ai"] is None
+    assert service_calls["kwargs"]["memory_settings"] is None
     assert len(service_calls["service"].commands) == 1
     assert FakeChromeSession.instances[0].calls == ["connect", "new_page", "close"]
 
 
-@pytest.mark.parametrize("base_url", [None, "   "], ids=["ausente", "en_blanco"])
-def test_clave_sin_base_url_no_abre_chrome(
+@pytest.mark.parametrize("dims", ["abc", "0", "-3", "768.5"])
+def test_dimensiones_invalidas_paran_antes_de_chrome(
     tmp_path: Path,
     service_calls: dict[str, Any],
-    base_url: str | None,
+    dims: str,
 ) -> None:
-    """Escenario 5: con clave y sin URL base, el error la nombra antes de Chrome."""
-    environ = {"OPENCODE_API_KEY": FAKE_KEY}
-    if base_url is not None:
-        environ["OPENCODE_BASE_URL"] = base_url
+    """Escenario 4: dimensiones inválidas nombran la variable, sin su valor."""
+    environ = {"OLLAMA_BASE_URL": FAKE_BASE_URL, "OLLAMA_EMBEDDING_DIMS": dims}
 
     with pytest.raises(DailyShortlistError) as caught:
         list_daily_shortlist(environ=environ, **_paths(tmp_path))
 
-    assert "OPENCODE_BASE_URL" in caught.value.message
-    assert FAKE_KEY not in caught.value.message
+    assert "OLLAMA_EMBEDDING_DIMS" in caught.value.message
+    assert dims not in caught.value.message
     assert FakeChromeSession.instances == []
     assert service_calls["kwargs"] is None
 
 
-def test_base_url_invalida_no_abre_chrome(tmp_path: Path) -> None:
-    """CB-02: una URL que no es http o https se nombra y Chrome no se abre."""
-    environ = {
-        "OPENCODE_BASE_URL": "ftp://no-valido.test",
-        "OPENCODE_API_KEY": FAKE_KEY,
-    }
+def test_url_de_ollama_invalida_para_antes_de_chrome(
+    tmp_path: Path,
+    service_calls: dict[str, Any],
+) -> None:
+    """Escenario 5: una URL que no es http o https se nombra y Chrome no se abre."""
+    environ = {"OLLAMA_BASE_URL": "ftp://x.test"}
 
     with pytest.raises(DailyShortlistError) as caught:
         list_daily_shortlist(environ=environ, **_paths(tmp_path))
 
-    assert "OPENCODE_BASE_URL" in caught.value.message
+    assert "OLLAMA_BASE_URL" in caught.value.message
+    assert "ftp://x.test" not in caught.value.message
     assert FakeChromeSession.instances == []
+    assert service_calls["kwargs"] is None
 
 
 def test_cierra_sesion_en_error_y_usa_environ_recibido(
@@ -200,8 +193,7 @@ def test_cierra_sesion_en_error_y_usa_environ_recibido(
 ) -> None:
     """Escenario 8: cierra la sesión y usa el `environ` recibido."""
     # `os.environ` no tiene la configuración: si la función la leyera, fallaría antes.
-    monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
-    monkeypatch.delenv("OPENCODE_BASE_URL", raising=False)
+    monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
     FakeChromeSession.fail_on = "connect"
     FakeChromeSession.error = BrowserSessionError(message="Chrome no respondió.")
 
@@ -377,7 +369,7 @@ def test_error_tecnico_sale_con_texto_generico_sin_causa(
 ) -> None:
     """Escenario 5 y CB-05: un error técnico no copia su mensaje."""
     service_calls["service"] = FakeService(
-        error=RuntimeError(f"fallo con {SECRET_IN_ERROR} y {FAKE_KEY}")
+        error=RuntimeError(f"fallo con {SECRET_IN_ERROR} y {FAKE_BASE_URL}")
     )
 
     with pytest.raises(DailyShortlistError) as caught:
@@ -389,7 +381,7 @@ def test_error_tecnico_sale_con_texto_generico_sin_causa(
         "Revisa la configuración local y vuelve a intentarlo."
     )
     assert SECRET_IN_ERROR not in message
-    assert FAKE_KEY not in message
+    assert FAKE_BASE_URL not in message
     assert FakeChromeSession.instances[0].calls[-1] == "close"
 
 
@@ -431,8 +423,9 @@ def test_devuelve_shortlist_y_cierra_sesion(
     ]
     kwargs = service_calls["kwargs"]
     assert kwargs["page"] is PAGE
-    assert kwargs["ai"].base_url == FAKE_BASE_URL
-    assert kwargs["ai"].api_key == FAKE_KEY
+    assert kwargs["memory_settings"].base_url == FAKE_BASE_URL
+    assert kwargs["memory_settings"].embedding_model == "nomic-embed-text"
+    assert kwargs["memory_settings"].embedding_dims == 768
     assert kwargs["data_dir"] == _paths(tmp_path)["data_dir"]
     assert kwargs["profile_path"] == _paths(tmp_path)["profile_path"]
     assert kwargs["criteria_path"] == _paths(tmp_path)["criteria_path"]
@@ -443,17 +436,19 @@ def test_ajustes_con_error_conocido_salen_con_su_mensaje(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Un `AiSettingsError` es conocido: sale con su mensaje y sin abrir Chrome."""
+    """Un `MemorySettingsError` es conocido: sale con su mensaje y sin abrir Chrome."""
 
     def fail_from_env(_environ: Any) -> None:
-        raise AiSettingsError("Falta la variable OPENCODE_API_KEY.")
+        raise MemorySettingsError("Falta la variable OLLAMA_BASE_URL.")
 
-    monkeypatch.setattr(list_module.AiSettings, "from_env", staticmethod(fail_from_env))
+    monkeypatch.setattr(
+        list_module.MemorySettings, "from_env", staticmethod(fail_from_env)
+    )
 
     with pytest.raises(DailyShortlistError) as caught:
         list_daily_shortlist(environ=_environ(), **_paths(tmp_path))
 
-    assert caught.value.message == "Falta la variable OPENCODE_API_KEY."
+    assert caught.value.message == "Falta la variable OLLAMA_BASE_URL."
     assert FakeChromeSession.instances == []
 
 
