@@ -2,32 +2,27 @@
 
 Reglamento (UE) 2016/679, art. 35. Fecha: 2026-12-01 · Revisión del análisis: 2026-12-03 · Actualización descriptiva: 2026-12-08.
 
-> Este análisis es del autor original del proyecto. Quien usa este fork no lo ha revisado: la base jurídica, las consultas legales, los plazos, las revisiones de riesgo y la aceptación del riesgo residual no son decisiones suyas. La actualización del 2026-12-08 describe el comportamiento del código (memoria semántica opcional y Windows) y no revalida las conclusiones.
+> Este análisis es del autor original del proyecto. Quien usa este fork no lo ha revisado: la base jurídica, las consultas legales, los plazos, las revisiones de riesgo y la aceptación del riesgo residual no son decisiones suyas. La actualización del 2026-12-08 describe el comportamiento del código (Windows y retirada de la memoria semántica) y no revalida las conclusiones.
 
 ## Datos del proyecto
 
 - **Rol en el tratamiento:** responsable.
 - **Interesados:** la persona que configura y usa el proyecto y las personas de terceros que aparecen en las ofertas leídas: reclutadores y equipos de contratación. Las ofertas públicas que los mencionan se tratan como datos personales de terceros (consulta legal del autor original, respondida el 2026-12-02). No se tratan datos de menores de 14 años.
 - **Categorías especiales:** no.
-- **Encargados:** la API de OpenCode, solo cuando hay `OPENCODE_API_KEY`, para los embeddings de la memoria semántica (RGPD 28). Subencargados: OpenAI para los embeddings, y los que la API declare.
+- **Encargados:** ninguno. Los datos no se envían a ningún servicio externo.
 - **Estado de la DPIA:** análisis del autor original, hecho el 2026-12-02 y revisado el 2026-12-03, con una revalidación del 2026-12-04 sin revisar. Quien usa este fork no lo ha revisado. El historial está al final de este documento.
 
 ## 1. Descripción del tratamiento y sus fines
 
 La finalidad es recoger, filtrar y puntuar ofertas de LinkedIn para una persona, en su propio equipo, con Windows o macOS. La puntuación es determinista y valora ofertas contra el perfil; no toma decisiones sobre personas ni las perfila. El perfil se guarda en un fichero local ignorado por git. El tratamiento incluye el detalle de oferta: `extract_offer_detail` saca el texto visible de la descripción y de la sección «Conoce al equipo de contratación», que trae nombres y cargos de reclutadores —datos personales de terceros, de fuente pública y con carácter profesional—.
 
-El tratamiento incluye también la shortlist diaria y una memoria semántica opcional, que se activa con `OPENCODE_API_KEY`. Sin clave no se envía nada a la API de OpenCode ni se crean los ficheros de Mem0 o Qdrant. Con clave, el flujo de datos es este:
+El tratamiento incluye también la shortlist diaria. No hay memoria semántica ni envío de datos a servicios externos de IA. El flujo de datos es este:
 
-- A la API de OpenCode, que actúa como encargada para los embeddings, van el texto del perfil, el título y la descripción de cada oferta evaluada. El chat no recibe ese texto al guardar (`infer=False`). El contacto de contratación no se envía. El encargo de la API de OpenCode sigue pendiente de verificar antes de usar la memoria con datos reales.
-- El ID de LinkedIn, la empresa, la URL y el total de encaje de cada oferta no se envían a la API: se guardan como metadatos locales en Mem0, en Qdrant (`data/mem0-qdrant`) y en el historial de Mem0 (`data/mem0_history.db`). La configuración de Mem0 queda en `data/mem0`. Qdrant escucha solo en `127.0.0.1`. El almacenamiento de Qdrant lo fija `.mem0/docker-compose.yml` (`../data/mem0-qdrant`); solo la carpeta de Mem0 deriva de `data_dir`.
-- La telemetría de Mem0 está desactivada: `MEM0_TELEMETRY` vale `False` antes de crear el cliente, sin depender del entorno de la persona.
 - `data/offer-state.sqlite` guarda solo el ID de LinkedIn, el estado de cada oferta (`visto`, `rechazado` o `aplicado`) y la fecha de marcado en UTC.
 
 Plazos de conservación:
 
-- Con memoria, el texto original de cada oferta evaluada, en Qdrant y en el historial de Mem0, lleva `saved_at` (fecha de guardado en UTC, metadato local para aplicar el bloqueo y la supresión). El código aplica un bloqueo a los 30 días, solo a efectos de conservación, y la supresión 5 años después del bloqueo, con la función de borrado manual del README. El autor original tomó los 5 años como criterio general de prescripción de acciones personales (CL-01). Los dos plazos están pendientes de decisión de quien usa la herramienta. No hay borrado automático.
-- El texto del perfil en la memoria se reemplaza en cada ejecución.
-- `hiring_contact` vive solo en memoria durante la ejecución: no se escribe en disco, no entra en la memoria, en el estado, en los errores ni en el log.
+- `hiring_contact` vive solo en memoria durante la ejecución: no se escribe en disco, no entra en el estado, en los errores ni en el log.
 - Las URLs de las ofertas abiertas quedan solo como visitas saneadas registradas por el freno en `data/runs.jsonl`, que también recoge cada ejecución de la shortlist.
 - La recolección escribe en LinkedIn la consulta y la ubicación que salen de `criteria.yaml`: los roles y la modalidad en la caja de búsqueda, y la ubicación en su filtro. Son los mismos datos que antes iban en la URL. No se recoge ningún campo nuevo, y la fecha se aplica con clics en el filtro de fecha.
 - Si una versión futura persiste `hiring_contact`, la conservación y el aviso del art. 14.5.b se reevalúan antes de ese cambio.
@@ -41,11 +36,10 @@ Base jurídica propuesta por el autor original: interés legítimo (RGPD 6.1.f).
 
 - **Interés:** real y lícito — la búsqueda de empleo de la propia persona, finalidad personal declarada en `docs/CONSTITUTION.md`.
 - **Necesidad:** saber quién contrata antes de decidir si se visita un perfil aporta a esa búsqueda y no hay medio menos invasivo dentro de la herramienta para obtener el mismo dato de la oferta.
-- **Equilibrio:** el impacto sobre los reclutadores es mínimo: dato profesional de una oferta pública, tratamiento local en la máquina de la persona, sin difusión, sin perfilado ni decisiones sobre esas personas. El contacto de contratación solo vive en memoria y no se persiste. El título y la descripción de la oferta, que pueden mencionar al equipo, se envían, solo con la memoria activada, a la API de OpenCode como encargada; el ID, la empresa, la URL y el total se guardan como metadatos locales. Lo guardado en Qdrant y en el historial local se bloquea a los 30 días y se suprime con borrado manual 5 años después del bloqueo. La información al interesado se presta por el cauce del RGPD 14.5.b: informar individualmente a cada reclutador es un esfuerzo desproporcionado; el aviso publicado en el README, sección «Aviso a equipos de contratación», sustituye la notificación individual y mantiene el equilibrio. La exención decae si `hiring_contact` llega a persistirse.
+- **Equilibrio:** el impacto sobre los reclutadores es mínimo: dato profesional de una oferta pública, tratamiento local en la máquina de la persona, sin difusión, sin perfilado ni decisiones sobre esas personas. El contacto de contratación solo vive en memoria y no se persiste. La descripción de la oferta no se guarda en disco ni se envía a terceros. La información al interesado se presta por el cauce del RGPD 14.5.b: informar individualmente a cada reclutador es un esfuerzo desproporcionado; el aviso publicado en el README, sección «Aviso a equipos de contratación», sustituye la notificación individual y mantiene el equilibrio. La exención decae si `hiring_contact` llega a persistirse.
 
-Los datos se guardan en local y los ficheros reales están fuera de git; el puerto de depuración y, cuando se usan, los de Langfuse y del Qdrant de la memoria escuchan solo en 127.0.0.1.
+Los datos se guardan en local y los ficheros reales están fuera de git; el puerto de depuración y, cuando se usa, el de Langfuse escuchan solo en 127.0.0.1.
 
-Proporcionalidad de la API de OpenCode, con la memoria activada: se envía el texto del perfil, el título y la descripción, que son lo necesario para los embeddings. El contacto de contratación no se envía, y las señales de confianza y el tamaño de empresa no se envían: solo sirven para la puntuación local. La verificación del contrato de encargo sigue pendiente: antes de usar la memoria con datos reales, quien usa la herramienta confirma el contenido del RGPD 28.3, los subencargados (OpenAI para los embeddings y los que la API declare) y la ubicación o garantías de transferencia (RGPD 44–46). La implementación y las pruebas con datos ficticios no esperan a esa verificación.
 
 ## 3. Riesgos para los derechos de los interesados
 
@@ -56,9 +50,6 @@ Proporcionalidad de la API de OpenCode, con la memoria activada: se envía el te
 | Conservar el perfil y los criterios locales sin borrado automático | media | media | DP-01, RGPD 5 |
 | Añadir puntuación o ranking sin revisar impacto | media | media | DP-14, RGPD 35 |
 | Recoger nombres de terceros del equipo de contratación sin informarles individualmente | media | baja | DP-06, DP-01, RGPD 14, RGPD 5 |
-| Enviar datos personales a un encargado (API de OpenCode) sin contrato de encargo verificado | media | media | DP-10, RGPD 28 |
-| Conservar descripciones de ofertas en Qdrant y en el historial de Mem0 más de 30 días | media | baja | DP-01, RGPD 5.1.e |
-| Enviar telemetría de Mem0 a un destinatario no declarado | baja | media | DP-10, RGPD 28.3 |
 | Revelar cuándo la persona actuó sobre una oferta: `marked_at` guarda la fecha de `rechazado` y `aplicado`, que sí son acciones de la persona; la de `visto` la escribe la shortlist al evaluar la oferta | media | baja | DP-01, RGPD 5 |
 
 La puntuación valora ofertas contra el perfil; no valora personas, así que DP-08 no aplica.
@@ -71,14 +62,12 @@ Los interesados son la persona que configura y usa el proyecto y los reclutadore
 | --- | --- | --- |
 | Campos de más | Solo los campos que pide la rúbrica; plantillas ficticias versionadas; el log de ejecuciones recoge solo las claves de su contrato y la URL sin consulta ni fragmento | revisar |
 | Cookie o secretos en registros | .env, .job-helper/ y data/ ignorados; errores sin valores de cookie; el log de ejecuciones solo recoge la señal con su marcador y su origen, fechas, límites, URLs saneadas, avisos y el resultado final; el fichero de bloqueo solo recoge señal y fecha | implementado en chrome_session.py, run_brake.py, run_block.py, run_log.py y no_follow.py; la protección de los ficheros por plataforma está en `docs/security.md`, T-05 |
-| Conservación sin borrado automático | Valores que aplica el código, pendientes de decisión (sección 1): bloqueo a los 30 días y supresión 5 años después del bloqueo para las descripciones en Qdrant y en el historial de Mem0, con borrado manual según el README; la persona borra los demás ficheros locales a mano cuando deja de buscar | documentado; borrado manual |
+| Conservación sin borrado automático | La persona borra los ficheros locales de `data/` a mano cuando deja de buscar | documentado; borrado manual |
 | Puntuación sin revisar | Puntuación determinista (`score_offer`), sin modelo ni azar y sin valoración de personas. Repetir la DPIA al añadir un modelo que puntúe | implementado en fit_score.py; revisado con la shortlist |
-| Envío a la API de OpenCode | Se envían solo el texto del perfil, el título y la descripción; el ID, la empresa, la URL y el total son metadatos locales; sin `OPENCODE_API_KEY` no hay envío; el encargo se verifica antes de usar la memoria con datos reales | implementado en semantic_memory.py y build_daily_shortlist.py; verificación pendiente |
-| Historial y vectores fuera de control | Solo con memoria: Qdrant en `127.0.0.1:6334` con datos en `data/mem0-qdrant`; historial en `data/mem0_history.db`; configuración de Mem0 en `data/mem0` por `MEM0_DIR`; `data/` ignorada por git | implementado en semantic_memory.py y .mem0/docker-compose.yml |
 | Datos de terceros del equipo de contratación | Del detalle solo se extraen descripción, contacto, señales y tamaño (`extract_offer_detail`), sin imágenes ni otras secciones; `hiring_contact` vive solo en memoria, sin persistencia, y no entra en la memoria, el estado, los errores ni el log; fixtures de tests con datos ficticios; aviso publicado en el README (RGPD 14.5.b) | implementado en offer_detail.py y linkedin_jobs.py; documentado en el README y en la sección 2 |
 | Fecha de marcado que revela el comportamiento de la persona | El registro guarda solo el estado y la fecha en UTC, sin campos adicionales. La fecha de `visto` la escribe la shortlist al evaluar la oferta, y la de `rechazado` y `aplicado` la escribe el adaptador al llamar a los atajos. Todas siguen el plazo del estado, se borran a mano con `data/offer-state.sqlite`, ninguna lectura del código las usa ni las envía a la API, y `data/` está ignorada por git | implementado en offer_state.py; borrado manual |
 
-El autor original asignó la revisión de las medidas a la persona responsable. Los reclutadores son terceros interesados con un impacto mínimo según la sección 3. La verificación del contrato de encargo sigue pendiente antes de usar la memoria con datos reales.
+El autor original asignó la revisión de las medidas a la persona responsable. Los reclutadores son terceros interesados con un impacto mínimo según la sección 3.
 
 ## Registro local de trazas
 
@@ -100,7 +89,8 @@ Documento orientativo: no certifica cumplimiento ni es asesoramiento jurídico.
 - **2026-12-02:** revisión de la primera versión. La persona responsable cerró los huecos y dio por revisadas las medidas. La única interesada era ella.
 - **2026-12-02:** revalidación al entrar los reclutadores como terceros. Se añadieron la categoría de interesados, el test de tres partes de la sección 2, el riesgo y la medida de las secciones 3 y 4, y el aviso del art. 14.5.b en el README. La premisa inicial, «responsable e interesado coinciden y no hay derechos de terceros en juego», quedó corregida: los nombres del equipo de contratación son datos de terceros. Consulta legal respondida con las fuentes CELEX 32016R0679, 62013CJ0212, 62016CJ0434 y 62001CJ0101.
 - **2026-12-03:** revalidación al entrar la shortlist diaria, la API de OpenCode y la memoria semántica. Las secciones 1 a 4 se revisaron. Consultas legales respondidas sobre el encargo y la conservación del texto de ofertas en la memoria; la verificación del contrato de encargo sigue pendiente.
+- **2026-12-09:** se retiran la memoria semántica (Mem0, Qdrant) y la API de OpenCode. El tratamiento ya no envía datos a ningún encargado. Las conclusiones no se revalidan.
 - **2026-12-03:** revalidación al añadir los estados `rechazado` y `aplicado` con su fecha de marcado. El plazo no cambia con los estados nuevos.
 - **2026-12-04:** revalidación al cambiar la recolección. La búsqueda escribe la consulta y la ubicación en LinkedIn y hace clic en los filtros, en lugar de construir URLs. Los datos que salen de la máquina, su destino y las medidas no cambian; la base jurídica, los plazos y la conclusión no cambian. Pendiente de revisión por la persona responsable.
 
-Fuentes: `docs/CONSTITUTION.md`, sección «Datos personales»; `README.md`; `.env.example`; `.gitignore`; `.langfuse/docker-compose.yml`; `.mem0/docker-compose.yml`; `src/job_helper/domain/deduplication.py`, `src/job_helper/domain/offer_detail.py`, `src/job_helper/domain/search_url.py`, `src/job_helper/domain/risk_signal.py`, `src/job_helper/application/run_brake.py`, `src/job_helper/application/build_daily_shortlist.py`, `src/job_helper/application/offer_state_store.py`, `src/job_helper/infrastructure/storage/run_block.py`, `src/job_helper/infrastructure/storage/run_log.py`, `src/job_helper/infrastructure/storage/no_follow.py`, `src/job_helper/domain/job_card.py`, `src/job_helper/application/purge_old_offers.py`, `src/job_helper/infrastructure/browser/linkedin_jobs.py`, `src/job_helper/infrastructure/browser/open_chrome.py`, `src/job_helper/infrastructure/ai/semantic_memory.py`, `src/job_helper/infrastructure/ai/offer_state.py`, `src/job_helper/bootstrap/daily_shortlist.py`, `src/job_helper/bootstrap/list_daily_shortlist.py`; entrevista (2026-12-01); consultas legales respondidas (2026-12-02 y 2026-12-03).
+Fuentes: `docs/CONSTITUTION.md`, sección «Datos personales»; `README.md`; `.env.example`; `.gitignore`; `.langfuse/docker-compose.yml`; `src/job_helper/domain/deduplication.py`, `src/job_helper/domain/offer_detail.py`, `src/job_helper/domain/search_url.py`, `src/job_helper/domain/risk_signal.py`, `src/job_helper/application/run_brake.py`, `src/job_helper/application/build_daily_shortlist.py`, `src/job_helper/application/offer_state_store.py`, `src/job_helper/infrastructure/storage/run_block.py`, `src/job_helper/infrastructure/storage/run_log.py`, `src/job_helper/infrastructure/storage/no_follow.py`, `src/job_helper/domain/job_card.py`, `src/job_helper/infrastructure/browser/linkedin_jobs.py`, `src/job_helper/infrastructure/browser/open_chrome.py`, `src/job_helper/infrastructure/ai/offer_state.py`, `src/job_helper/bootstrap/daily_shortlist.py`, `src/job_helper/bootstrap/list_daily_shortlist.py`; entrevista (2026-12-01); consultas legales respondidas (2026-12-02 y 2026-12-03).

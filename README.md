@@ -1,6 +1,6 @@
 # job-helper
 
-job-helper es una ayuda personal para la búsqueda de empleo. Recoge ofertas de LinkedIn desde un Chrome controlado por CDP, las puntúa de forma determinista contra el perfil de la persona y le deja cada día una shortlist de hasta cinco ofertas. Puede guardar además una memoria semántica con Mem0, que es opcional y se activa con `OPENCODE_API_KEY`: sus embeddings usan la API de OpenCode y Mem0 se llama sin inferencia, así que no extrae hechos ni usa el chat al guardar. La forma normal de listar las ofertas es el notebook `notebooks/daily_shortlist.ipynb`, de Jupyter. El paquete Python está en `src/job_helper/`, y las capas y sus fronteras están en `docs/ARCHITECTURE.md`.
+job-helper es una ayuda personal para la búsqueda de empleo. Recoge ofertas de LinkedIn desde un Chrome controlado por CDP, las puntúa de forma determinista contra el perfil de la persona y le deja cada día una shortlist de hasta cinco ofertas. No usa servicios externos de IA ni claves de API. La forma normal de listar las ofertas es el notebook `notebooks/daily_shortlist.ipynb`, de Jupyter. El paquete Python está en `src/job_helper/`, y las capas y sus fronteras están en `docs/ARCHITECTURE.md`.
 
 ## Inicio rápido
 
@@ -32,55 +32,20 @@ Los comandos son de PowerShell, en Windows, y se ejecutan desde la raíz del pro
    uv run lint-imports
    ```
 
-5. Si quieres la memoria semántica, prepárala como se describe en «Memoria semántica (opcional)».
-6. Arranca Jupyter. Sin `.env`:
+5. Arranca Jupyter:
 
    ```powershell
    uv run jupyter lab
    ```
 
-   Con `.env`:
-
-   ```powershell
-   uv run --env-file .env jupyter lab
-   ```
-
-7. Abre `notebooks/daily_shortlist.ipynb` y ejecuta la celda del paso 1. La primera vez, ejecuta también la del paso 2, inicia sesión en LinkedIn a mano y cierra Chrome por completo. Este login va antes de `open_chrome`, porque los dos usan el mismo perfil de Chrome.
-8. En otra terminal, abre Chrome y no cierres su ventana mientras usas el listado:
+6. Abre `notebooks/daily_shortlist.ipynb` y ejecuta la celda del paso 1. La primera vez, ejecuta también la del paso 2, inicia sesión en LinkedIn a mano y cierra Chrome por completo. Este login va antes de `open_chrome`, porque los dos usan el mismo perfil de Chrome.
+7. En otra terminal, abre Chrome y no cierres su ventana mientras usas el listado:
 
    ```powershell
    uv run python -m job_helper.infrastructure.browser.open_chrome
    ```
 
-9. En el notebook, ejecuta las celdas de los pasos 3 y 4, como se describe en «Notebook de la shortlist diaria».
-
-## Memoria semántica (opcional)
-
-La memoria guarda en Qdrant, en local, el texto del perfil y de cada oferta evaluada, con embeddings de la API de OpenCode. La puntuación y la lista no dependen de ella. La activa `OPENCODE_API_KEY`:
-
-- **Sin clave** (ausente o en blanco): la ejecución diaria termina completa, devuelve la lista y marca las ofertas como `visto`. No necesita `.env`, Docker ni Qdrant, no envía el perfil ni las ofertas a OpenCode y no crea `data/mem0/`, `data/mem0_history.db` ni `data/mem0-qdrant/`.
-- **Con clave:** `OPENCODE_BASE_URL` es obligatoria. Si falta o no es válida, la ejecución para antes de conectar con Chrome y el mensaje nombra la variable.
-
-Antes de usar la memoria con datos reales, verifica el contrato de encargo con la API de OpenCode (ver «Datos locales y borrado»). La API cobra por uso.
-
-Para activarla:
-
-1. Instala Docker y consigue una clave de la API de OpenCode.
-2. Crea el `.env` y rellena `OPENCODE_API_KEY` y `OPENCODE_BASE_URL`. `.env.example` trae solo los nombres de las variables.
-
-   ```powershell
-   if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-   ```
-
-   El comando conserva un `.env` que ya existe. En macOS y Linux es `cp -n .env.example .env`.
-
-3. Levanta el Qdrant de la memoria, que escucha en `127.0.0.1:6334`:
-
-   ```powershell
-   docker compose -f .mem0/docker-compose.yml up -d
-   ```
-
-4. Arranca Jupyter con `uv run --env-file .env jupyter lab`.
+8. En el notebook, ejecuta las celdas de los pasos 3 y 4, como se describe en «Notebook de la shortlist diaria».
 
 ## Perfil y criterios
 
@@ -114,22 +79,20 @@ La recolección escribe en LinkedIn solo lo que la búsqueda necesita, y no cons
 
 ## Notebook de la shortlist diaria
 
-El notebook `notebooks/daily_shortlist.ipynb` es la forma normal de listar las cinco ofertas. Arranca Jupyter desde la raíz del proyecto, como en el paso 6 del inicio rápido:
+El notebook `notebooks/daily_shortlist.ipynb` es la forma normal de listar las cinco ofertas. Arranca Jupyter desde la raíz del proyecto, como en el paso 5 del inicio rápido:
 
 ```powershell
 uv run jupyter lab
 ```
 
-Con la memoria semántica, carga las variables con `uv run --env-file .env jupyter lab`.
-
 Abre `notebooks/daily_shortlist.ipynb` y ejecuta las celdas en orden, de arriba abajo. El notebook está dividido en cuatro pasos:
 
 1. **Preparar el entorno.** La celda comprueba que existen `profile.md` y `criteria.yaml` en la raíz; si falta alguno, lo nombra.
 2. **Primer login de LinkedIn**, solo si no hay sesión guardada. La celda llama a `bootstrap.first_login()`, que abre Chrome con el perfil dedicado, imprime un aviso y no termina hasta que cierres el navegador. Busca la ventana —puede estar detrás de Jupyter o en otro espacio—, ve a `linkedin.com`, inicia sesión y cierra Chrome por completo. Esa celda solo deja la cookie de sesión en el perfil: no borra la shortlist ni escribe datos.
-3. **Listar las ofertas.** Antes, abre Chrome con el script `open_chrome` (ver «Chrome y sesión de LinkedIn») y no lo cierres mientras usas el listado. La celda llama a `list_daily_shortlist`, de `job_helper.bootstrap`, que valida la configuración de la API de OpenCode si hay clave, se conecta al Chrome abierto en un hilo propio —Jupyter tiene un loop de asyncio donde la API síncrona de Playwright no arranca— y corta la conexión al terminar, también si falla. La conexión no termina Chrome. Si LinkedIn pide verificación, detecta actividad inusual o cierra la sesión, Chrome queda abierto en la página de riesgo hasta que la persona lo cierra (ver «Freno de riesgo y log de ejecuciones»). Puede tardar varios minutos.
+3. **Listar las ofertas.** Antes, abre Chrome con el script `open_chrome` (ver «Chrome y sesión de LinkedIn») y no lo cierres mientras usas el listado. La celda llama a `list_daily_shortlist`, de `job_helper.bootstrap`, que se conecta al Chrome abierto en un hilo propio —Jupyter tiene un loop de asyncio donde la API síncrona de Playwright no arranca— y corta la conexión al terminar, también si falla. La conexión no termina Chrome. Si LinkedIn pide verificación, detecta actividad inusual o cierra la sesión, Chrome queda abierto en la página de riesgo hasta que la persona lo cierra (ver «Freno de riesgo y log de ejecuciones»). Puede tardar varios minutos.
 4. **Ver el resultado.** La celda muestra las ofertas con sus seis subpuntuaciones, su total y sus señales de confianza, o un mensaje si ninguna supera el umbral.
 
-Los errores conocidos se muestran con su mensaje; los técnicos, con un texto genérico y sin trazas. La sección final «Solución de problemas» del notebook recoge la verificación de LinkedIn, la actividad inusual, la sesión cerrada, el campo obligatorio `preferences.desired_seniority` de `criteria.yaml`, los ficheros ausentes, el error técnico, `data/run-block` y los avisos de Qdrant y TensorFlow Lite.
+Los errores conocidos se muestran con su mensaje; los técnicos, con un texto genérico y sin trazas. La sección final «Solución de problemas» del notebook recoge la verificación de LinkedIn, la actividad inusual, la sesión cerrada, el campo obligatorio `preferences.desired_seniority` de `criteria.yaml`, los ficheros ausentes, el error técnico y `data/run-block`.
 
 El notebook se guarda sin salidas, para que los títulos, las empresas y las URLs de las ofertas no entren en git. Ruff lo revisa y lo formatea; import-linter no lo analiza.
 
@@ -143,7 +106,7 @@ La puntuación es determinista: no usa modelos ni azar. Seis subpuntuaciones de 
 
 Cada ejecución marca como `visto` cada oferta que devuelve la recolección, pase o no el umbral. Las ofertas `visto`, `rechazado` o `aplicado` no se vuelven a abrir ni entran en el resumen. `OfferStateStore` tiene los atajos `mark_rejected` y `mark_applied`; hoy no hay CLI ni celda del notebook que los llame.
 
-Para scripts, el punto de entrada es `build_daily_shortlist_service`, en `job_helper.bootstrap`. Recibe la página de Chrome ya abierta, las rutas y, en `ai`, los ajustes de la API o `None` si la memoria está desactivada. No lee `.env` ni el entorno. Quien llama abre y cierra la sesión. El notebook no usa esta función: usa `list_daily_shortlist`, que abre y cierra Chrome por su cuenta y recibe el entorno por parámetro.
+Para scripts, el punto de entrada es `build_daily_shortlist_service`, en `job_helper.bootstrap`. Recibe la página de Chrome ya abierta y las rutas. No lee `.env` ni el entorno. Quien llama abre y cierra la sesión. El notebook no usa esta función: usa `list_daily_shortlist`, que abre y cierra Chrome por su cuenta.
 
 Ejemplo para scripts. Antes, abre Chrome con el script `open_chrome`, como se describe en «Chrome y sesión de LinkedIn»:
 
@@ -152,7 +115,6 @@ from pathlib import Path
 
 from job_helper.application.build_daily_shortlist import BuildDailyShortlistCommand
 from job_helper.bootstrap import build_daily_shortlist_service
-from job_helper.infrastructure.ai.semantic_memory import AiSettings
 from job_helper.infrastructure.browser.chrome_session import ChromeSession
 
 session = ChromeSession()
@@ -163,14 +125,11 @@ try:
         profile_path=Path("profile.md"),
         criteria_path=Path("criteria.yaml"),
         data_dir=Path("data"),
-        ai=AiSettings.optional_from_env(),
     )
     shortlist = daily(BuildDailyShortlistCommand())
 finally:
     session.close()
 ```
-
-`AiSettings.optional_from_env()` devuelve `None` si `OPENCODE_API_KEY` falta o está en blanco. Con clave, lee `OPENCODE_BASE_URL`, `OPENCODE_API_KEY` y `OPENCODE_CHAT_MODEL`, como `AiSettings.from_env()`. Si `OPENCODE_CHAT_MODEL` no se define, vale `opencode-go/hy4-flash`.
 
 ## Freno de riesgo y log de ejecuciones
 
@@ -189,52 +148,12 @@ Protección de los dos ficheros al escribirlos:
 
 ## Datos locales y borrado
 
-`data/` está ignorado por git y contiene los datos locales de la shortlist. Las tres rutas de Mem0 existen solo si se ha usado la memoria semántica:
+`data/` está ignorado por git y contiene los datos locales de la shortlist:
 
 - `data/offer-state.sqlite`: el ID de LinkedIn, el estado de cada oferta (visto, rechazado o aplicado) y la fecha de marcado en UTC. No guarda descripciones.
-- `data/mem0-qdrant/`: los vectores de la memoria semántica, con el texto original del perfil y de cada oferta evaluada, y sus metadatos locales (ID de LinkedIn, empresa, URL y total de encaje). Qdrant escucha solo en `127.0.0.1:6334`. Mem0 no extrae hechos de esos textos. El almacenamiento de Qdrant lo fija `.mem0/docker-compose.yml` (`../data/mem0-qdrant`); solo la carpeta de Mem0 deriva de `data_dir`.
-- `data/mem0_history.db`: el historial de Mem0, con los mismos textos y metadatos.
-- `data/mem0/`: la configuración de Mem0. `MEM0_DIR` la fija a esta carpeta, y no a `~/.mem0/`.
 - `data/runs.jsonl` y `data/run-block`: el log de ejecuciones y el fichero de bloqueo.
 
-Con `OPENCODE_API_KEY`, la API de OpenCode recibe el texto del perfil y el título y la descripción de cada oferta evaluada, para los embeddings. Sin clave no recibe nada. El chat no recibe ese texto al guardar, porque Mem0 se llama sin inferencia. El ID, la empresa, la URL y el total de encaje no se envían: se guardan como metadatos locales. El contacto de contratación (`hiring_contact`) no sale de la máquina: no entra en ningún texto enviado, en la memoria, en el estado, en los errores ni en los logs. La telemetría de Mem0 está desactivada en el código. El contrato de encargo con la API de OpenCode está pendiente de verificar y hay que verificarlo antes de usar la memoria con datos reales.
-
-Plazos de la memoria: cada oferta guardada lleva en sus metadatos locales `saved_at`, la fecha de guardado en UTC. El código aplica estos valores, que quien usa la herramienta tiene pendientes de decidir:
-
-- **Bloqueo a los 30 días:** el texto original y los metadatos siguen en Qdrant y en el historial de Mem0, solo a efectos de conservación.
-- **Supresión 5 años después del bloqueo:** el borrado manual suprime el vector y las filas del historial de la oferta.
-
-El perfil en la memoria se reemplaza en cada ejecución. El estado de las ofertas, el log y el fichero de bloqueo se conservan hasta que se borran a mano. No hay borrado automático.
-
-El borrado de ofertas antiguas es una llamada que hace la persona; la shortlist no borra nada. Necesita la memoria configurada: `OPENCODE_API_KEY`, `OPENCODE_BASE_URL` y Qdrant en marcha.
-
-```python
-from pathlib import Path
-
-from job_helper.application.purge_old_offers import PurgeOldOffersCommand
-from job_helper.bootstrap import build_purge_old_offers_service
-from job_helper.infrastructure.ai.semantic_memory import AiSettings
-
-purge = build_purge_old_offers_service(
-    data_dir=Path("data"),
-    ai=AiSettings.from_env(),
-)
-result = purge(PurgeOldOffersCommand())
-print(result.removed)
-```
-
-`removed` es el número de ofertas suprimidas. Las bloqueadas, las recientes, el perfil y las ofertas sin `saved_at` no cuentan ni se tocan. Las ofertas guardadas antes de esta versión no tienen `saved_at`, así que esta función no las suprime.
-
-Para borrar la memoria entera a mano no hace falta la clave. En PowerShell:
-
-```powershell
-docker compose -f .mem0/docker-compose.yml down
-Remove-Item -Recurse -Force data/mem0-qdrant, data/mem0_history.db, data/mem0
-```
-
-En macOS y Linux, el segundo comando es `rm -rf data/mem0-qdrant data/mem0_history.db data/mem0`.
-
-`down` detiene Qdrant y no borra datos: los datos quedan en `data/mem0-qdrant` hasta que borras la carpeta. Para que la shortlist vuelva a puntuar las ofertas ya vistas, borra también `data/offer-state.sqlite`.
+El perfil y las ofertas no salen de la máquina: job-helper no los envía a ningún servicio externo. El contacto de contratación (`hiring_contact`) solo vive en memoria durante la ejecución: no se escribe en disco ni entra en el estado, en los errores ni en los logs. La descripción de las ofertas no se guarda en disco. El estado de las ofertas, el log y el fichero de bloqueo se conservan hasta que se borran a mano. No hay borrado automático. Para que la shortlist vuelva a puntuar las ofertas ya vistas, borra `data/offer-state.sqlite`.
 
 Trazas de Langfuse: Langfuse es opcional y job-helper no lo necesita. Quien lo activa en su copia con `setup-langfuse` guarda trazas locales de los agentes, con 30 días de retención. El borrado inmediato es `setup-langfuse reset --drop-data`, y la skill pide confirmación antes de borrar.
 
@@ -243,13 +162,11 @@ Trazas de Langfuse: Langfuse es opcional y job-helper no lo necesita. Quien lo a
 El detalle de una oferta de LinkedIn puede nombrar a las personas de su equipo de contratación. job-helper lee esos nombres y cargos al extraer el detalle de la oferta. Aviso conforme al artículo 14 del RGPD, publicado aquí por ser la información individual desproporcionada (art. 14.5.b RGPD):
 
 - **Responsable:** quien ejecuta job-helper en su equipo. No hay organización detrás.
-- **Destinatarios:** sin memoria semántica, el detalle de las ofertas no se envía a terceros. Con memoria, el título y la descripción de cada oferta evaluada, que pueden mencionar al equipo, se envían a la API de OpenCode como encargada del tratamiento; el contrato de encargo está pendiente de verificar.
+- **Destinatarios:** ninguno: el detalle de las ofertas no se envía a terceros.
 - **Finalidad:** saber quién contrata antes de decidir si la persona busca o contacta ese perfil, en su propia búsqueda de empleo.
 - **Datos tratados:** nombre y cargo tal como aparecen en la sección pública «Conoce al equipo de contratación» de la oferta. La fuente es la oferta pública de LinkedIn; los datos no se obtienen del interesado.
 - **Base jurídica:** interés legítimo (art. 6.1.f RGPD), con el test de tres partes de `docs/dpia.md`. El análisis es del autor original y quien usa este fork no lo ha revisado.
-- **Conservación:** el contacto de contratación solo vive en memoria durante la ejecución. No se escribe en disco, no sale de la máquina y no entra en la memoria semántica ni en el estado.
-  - **Sin memoria semántica:** el título y la descripción de la oferta no se guardan en disco.
-  - **Con memoria semántica:** el título y la descripción se guardan en Qdrant y en el historial local de Mem0, con el ID, la empresa, la URL y el total como metadatos. El código bloquea la oferta a los 30 días y la suprime 5 años después con el borrado manual de «Datos locales y borrado»; son valores pendientes de decisión de quien usa la herramienta.
+- **Conservación:** el contacto de contratación solo vive en memoria durante la ejecución. No se escribe en disco, no sale de la máquina y no entra en el estado. El título y la descripción de la oferta no se guardan en disco.
 - **Derechos:** acceso, rectificación, supresión, limitación, portabilidad y oposición. Se ejercen hablando directamente con quien ejecuta job-helper, que atiende la petición sin tratamiento adicional.
 - **Más información:** `docs/dpia.md` y `docs/CONSTITUTION.md`, sección «Datos personales».
 
