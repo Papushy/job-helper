@@ -122,13 +122,13 @@ def test_el_mapa_de_ubicaciones_tiene_los_ids_verificados() -> None:
         "Unión Europea": "91000000",
         "España": "105646813",
         "Polonia": "105072130",
-        "Madrid": "100994331",
+        "Madrid": "106856763",
         "Madrid y alrededores": "90009790",
     }
 
 
 def test_madrid_y_madrid_y_alrededores_tienen_geo_id() -> None:
-    assert GEO_IDS["Madrid"] == "100994331"
+    assert GEO_IDS["Madrid"] == "106856763"
     assert GEO_IDS["Madrid y alrededores"] == "90009790"
 
 

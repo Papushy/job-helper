@@ -25,7 +25,7 @@ GEO_IDS: Final[dict[str, str]] = {
     "Unión Europea": "91000000",
     "España": "105646813",
     "Polonia": "105072130",
-    "Madrid": "100994331",
+    "Madrid": "106856763",
     "Madrid y alrededores": "90009790",
 }
 
