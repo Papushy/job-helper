@@ -7,6 +7,8 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
+from job_helper.infrastructure.storage.no_follow import open_no_follow
+
 
 class FileRunBlocker:
     """Mantiene el bloqueo hasta que la persona borra manualmente el fichero."""
@@ -22,8 +24,8 @@ class FileRunBlocker:
         """Escribe la señal y la fecha del bloqueo."""
         self._path.parent.mkdir(parents=True, exist_ok=True)
         payload = {"signal": signal, "blocked_at": _iso_utc(when)}
-        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW
-        descriptor = os.open(self._path, flags, 0o600)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+        descriptor = open_no_follow(self._path, flags)
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
             json.dump(payload, stream, ensure_ascii=False)
             stream.write("\n")

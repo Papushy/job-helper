@@ -56,7 +56,6 @@ _LOCATION_BOX: Final = (
     '[componentkey="LocationTypeahead_TextEditor"][role=textbox]'
     '[aria-label="Ubicación"]:visible'
 )
-_LOCATION_OPTION: Final = 'a[href*="geoId="]:visible'
 _ALL_FILTERS_BUTTON: Final = (
     'button[componentkey="SearchResults_AllFiltersButton"]:visible'
 )
@@ -205,8 +204,13 @@ class LinkedInJobSearch:
         self._page.locator(_LOCATION_TRIGGER).first.click(timeout=self._timeout_ms)
         box = self._page.locator(_LOCATION_BOX).first
         box.fill(location, timeout=self._timeout_ms)
-        option = self._page.locator(_LOCATION_OPTION).first
-        option.wait_for(state="visible", timeout=self._timeout_ms)
+        # Justo tras escribir, la lista aún muestra sugerencias anteriores:
+        # se espera a la del `geoId` esperado y no a la primera que aparezca.
+        option = self._page.locator(f'a[href*="geoId={expected}"]:visible').first
+        try:
+            option.wait_for(state="visible", timeout=self._timeout_ms)
+        except Exception as exc:
+            fail("search.location", "geo_mismatch", exc)
         if _geo_id(option.get_attribute("href")) != expected:
             fail("search.location", "geo_mismatch")
         option.click(timeout=self._timeout_ms)
@@ -261,7 +265,8 @@ class LinkedInJobSearch:
         título, el contenido y los frames reales de la página, duerme
         `reading_delay`, desplaza con la rueda, espera la carga y comprueba el
         freno otra vez con el contenido y los frames frescos. La extracción usa
-        el HTML de la primera lectura; la segunda solo alimenta la detección. No
+        el HTML posterior a la pausa y al desplazamiento: al cargar, la
+        descripción puede no estar pintada todavía. No
         toca el presupuesto: quien cuenta las aperturas es el flujo de recolección.
         """
         self._page.goto(card.url, wait_until=self._wait_until, timeout=self._timeout_ms)
@@ -273,7 +278,7 @@ class LinkedInJobSearch:
         self._page.mouse.wheel(0, self._scroll_pixels)
         self._page.wait_for_load_state(self._wait_until, timeout=self._timeout_ms)
         self._observe(brake)
-        detail = extract_offer_detail(text)
+        detail = extract_offer_detail(self._page.content())
         return card.model_copy(
             update={
                 "description": detail.description,

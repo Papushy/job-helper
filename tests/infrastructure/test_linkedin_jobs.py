@@ -54,6 +54,7 @@ from job_helper.domain.human_pacer import (
 )
 from job_helper.domain.job_offer import JobOffer
 from job_helper.domain.modality import Modality
+from job_helper.domain.offer_detail import extract_offer_detail
 from job_helper.domain.risk_signal import RiskOrigin, RiskSignal, detect_risk
 from job_helper.domain.search_url import LINKEDIN_JOBS_SEARCH_URL, SearchSteps
 from job_helper.domain.seniority import Seniority
@@ -1401,7 +1402,8 @@ def test_open_offer_enriches_card_from_detail_fixture() -> None:
     assert brake.observe_calls == [(card.url, _TITLE), (card.url, _TITLE)]
     assert page.wheel_calls == [(0, _SCROLL_PIXELS)]
     assert page.unknown_calls == []
-    assert page.content_calls == 1
+    # Una lectura para medir la pausa y otra, tras ella, para extraer.
+    assert page.content_calls == 2
     assert len(sleeper.durations) == 1
     assert sleeper.durations[0] >= 0.5
 
@@ -2073,10 +2075,10 @@ def test_open_offer_observa_dos_veces_y_extrae_con_la_primera_lectura() -> None:
         (_BENIGN_FRAME,),
         (_BENIGN_FRAME, _NEW_FRAME),
     ]
-    # El detalle sale de la primera lectura, no de la fresca tras el scroll.
-    assert offer.description == _DETAIL_DESCRIPTION
-    assert offer.hiring_contact == _DETAIL_CONTACT
-    assert first_html  # la lectura inicial es la que se extrae
+    # El detalle sale de la lectura fresca tras el scroll, no de la primera.
+    expected = extract_offer_detail(_FRESH_CONTENT)
+    assert offer.description == expected.description
+    assert offer.hiring_contact == expected.hiring_contact
     kinds = [event[0] for event in events]
     observes = [index for index, kind in enumerate(kinds) if kind == "observe"]
     assert len(observes) == 2
@@ -2159,7 +2161,7 @@ def test_la_ubicacion_se_escribe_en_su_caja_y_se_elige_la_opcion() -> None:
     assert _filled(page, _LOCATION_BOX_MARK) == ["España"]
     clicks = _clicks(page)
     assert any(_LOCATION_TRIGGER_MARK in click for click in clicks)
-    assert any("geoId=" in click for click in clicks)
+    assert any("geoId=105646813" in click for click in clicks)
     _assert_no_built_params(page)
 
 

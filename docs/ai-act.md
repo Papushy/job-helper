@@ -1,13 +1,15 @@
 # Clasificación según el AI Act
 
-Reglamento (UE) 2024/1689, CELEX 32024R1689. Fecha: 2026-12-01 · Revisión: 2026-12-03.
+Reglamento (UE) 2024/1689, CELEX 32024R1689. Fecha: 2026-12-01 · Revisión: 2026-12-03 · Actualización descriptiva: 2026-12-08.
 
 ## Sistema evaluado
 
-- **Descripción:** herramienta local que recoge, filtra y puntúa ofertas de LinkedIn para una persona. La puntuación es determinista: no usa modelos ni azar, y valora ofertas contra el perfil. La memoria semántica (Mem0) usa la API de OpenCode para los embeddings, con `text-embedding-3-small`. `OPENCODE_CHAT_MODEL` queda como variable de configuración (por defecto `opencode-go/hy4-flash`); Mem0 se llama sin inferencia y el guardado no llama a un modelo de chat.
-- **Rol de la persona responsable:** responsable del despliegue, la persona que configura y ejecuta el proyecto en su Mac. Proveedor: ninguno; el sistema no se comercializa ni se pone en servicio para terceros. `docs/CONSTITUTION.md` declara el rol en el tratamiento de datos (responsable).
+- **Descripción:** herramienta local que recoge, filtra y puntúa ofertas de LinkedIn para una persona. La puntuación es determinista: no usa modelos ni azar, y valora ofertas contra el perfil. La memoria semántica (Mem0) es opcional: con `OLLAMA_BASE_URL` usa embeddings locales de Ollama (por defecto `nomic-embed-text`, 768 dimensiones). Mem0 se llama sin inferencia: no hay modelo de chat configurable ni API externa de IA.
+- **Rol de la persona responsable:** responsable del despliegue, la persona que configura y ejecuta el proyecto en su equipo. Proveedor: ninguno; el sistema no se comercializa ni se pone en servicio para terceros. `docs/CONSTITUTION.md` declara el rol en el tratamiento de datos (responsable).
 
 ## Categoría propuesta
+
+Propuesta del autor original, sin revisión de quien usa este fork.
 
 - **Categoría:** riesgo mínimo.
 - **Motivo:** La finalidad confirmada es recoger, filtrar y puntuar ofertas según el perfil de la persona usuaria; no hay prácticas prohibidas, producto del anexo I, uso del anexo III ni obligaciones de transparencia del art. 50 en el sistema actual.
@@ -31,7 +33,7 @@ Sin obligaciones específicas del Reglamento más allá de la alfabetización en
 
 ## Siguiente revisión
 
-Al cambiar el modelo de chat o el encargado de la API de OpenCode, al añadir un modelo que puntúe o recomiende ofertas, o ante cualquier decisión sobre ofertas o personas.
+Al cambiar el modelo o el proveedor de embeddings, al añadir un modelo que puntúe o recomiende ofertas, o ante cualquier decisión sobre ofertas o personas.
 
 Documento orientativo: no certifica cumplimiento ni es asesoramiento jurídico.
 

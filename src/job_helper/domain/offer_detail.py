@@ -2,9 +2,9 @@
 
 Dominio sin entrada ni salida; solo biblioteca estándar y `job_helper.domain`.
 Las secciones se reconocen por el texto visible de sus encabezados, sin clases
-CSS de LinkedIn: la descripción va del encabezado «Descripción» al siguiente
-encabezado de sección; el contacto de contratación, del encabezado «Conoce al
-equipo de contratación» al siguiente encabezado de sección. Se ignoran
+CSS de LinkedIn: la descripción va del encabezado «Acerca del empleo» (o
+«Descripción») al siguiente encabezado de sección; el contacto de contratación,
+del encabezado «Conoce al equipo de contratación» al siguiente. Se ignoran
 `script`, `style`, `noscript`, `aria-hidden`, `hidden`, `display:none` y
 `type=hidden`; los espacios colapsados y el texto en orden del DOM. Sin
 encabezado o sin texto visible, el campo queda `None`. No se importa
@@ -22,7 +22,11 @@ from job_helper.domain.job_offer import CompanyTrustSignal
 from job_helper.domain.model import DomainModel
 from job_helper.domain.text_match import contains_term, normalize
 
-_DESCRIPTION_HEADING: Final = normalize("Descripción")
+# LinkedIn titula hoy la sección «Acerca del empleo»; antes, «Descripción».
+_DESCRIPTION_HEADINGS: Final = (
+    normalize("Acerca del empleo"),
+    normalize("Descripción"),
+)
 _HIRING_TEAM_HEADING: Final = normalize("Conoce al equipo de contratación")
 
 _WHITESPACE_RE: Final = re.compile(r"\s+")
@@ -133,7 +137,7 @@ def extract_offer_detail(html: str) -> OfferDetail:
     """Saca del HTML de detalle la descripción y el contacto de contratación.
 
     Regla pura: recibe el texto HTML, devuelve `OfferDetail`. La descripción es
-    el texto visible entre el encabezado «Descripción» y el siguiente
+    el texto visible entre el encabezado de la descripción y el siguiente
     encabezado de sección; el contacto, el texto visible entre el encabezado
     «Conoce al equipo de contratación» y el siguiente. Encabezado y textos se
     comparan normalizados (`normalize`). Sin encabezado, o sin texto visible
@@ -147,7 +151,7 @@ def extract_offer_detail(html: str) -> OfferDetail:
     units = _collect_units(builder.root)
     signals, size = _trust_signals_and_size(_outside_text(units))
     return OfferDetail(
-        description=_section_text(units, _DESCRIPTION_HEADING),
+        description=_section_text(units, *_DESCRIPTION_HEADINGS),
         hiring_contact=_section_text(units, _HIRING_TEAM_HEADING),
         company_trust_signals=signals,
         company_size=size,
@@ -308,7 +312,7 @@ def _outside_text(units: list[_Unit]) -> str:
     for unit in units:
         if unit.is_heading:
             normalized = normalize(unit.text)
-            skipping = normalized in (_DESCRIPTION_HEADING, _HIRING_TEAM_HEADING)
+            skipping = normalized in (*_DESCRIPTION_HEADINGS, _HIRING_TEAM_HEADING)
             if skipping:
                 continue
         elif skipping:
@@ -355,12 +359,12 @@ def _to_int(value: str) -> int:
     return int(re.sub(r"[.,]", "", value))
 
 
-def _section_text(units: list[_Unit], heading: str) -> str | None:
+def _section_text(units: list[_Unit], *headings: str) -> str | None:
     start = next(
         (
             index
             for index, unit in enumerate(units)
-            if unit.is_heading and normalize(unit.text) == heading
+            if unit.is_heading and normalize(unit.text) in headings
         ),
         None,
     )

@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from job_helper.application.run_log_writer import RunLogEntry
+from job_helper.infrastructure.storage.no_follow import open_no_follow
 
 
 class JsonRunLog:
@@ -37,8 +38,8 @@ class JsonRunLog:
             "notices": list(entry.notices),
             "result": entry.result,
         }
-        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW
-        descriptor = os.open(self._path, flags, 0o600)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+        descriptor = open_no_follow(self._path, flags)
         with os.fdopen(descriptor, "a", encoding="utf-8") as stream:
             json.dump(payload, stream, ensure_ascii=False)
             stream.write("\n")

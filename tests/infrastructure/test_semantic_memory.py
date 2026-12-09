@@ -1,4 +1,4 @@
-"""Pruebas de `Mem0SemanticMemory` con un doble de Mem0, sin red (issue #20, TASK-19).
+"""Pruebas de la memoria semántica: ajustes, Mem0 con Ollama y memoria tolerante.
 
 Todos los valores son ficticios. No se construye Mem0 real ni se abre Qdrant.
 """
@@ -6,6 +6,7 @@ Todos los valores son ficticios. No se construye Mem0 real ni se abre Qdrant.
 from __future__ import annotations
 
 import dataclasses
+import logging
 import os
 import sqlite3
 import subprocess
@@ -21,18 +22,22 @@ import pytest
 import job_helper
 from job_helper.application.semantic_memory import OfferMemory, SemanticMemory
 from job_helper.infrastructure.ai.semantic_memory import (
-    EMBEDDING_MODEL,
+    CHAT_MODEL,
     OFFERS_USER_ID,
+    PLACEHOLDER_KEY,
     PROFILE_USER_ID,
-    AiSettings,
-    AiSettingsError,
+    BestEffortSemanticMemory,
+    DisabledSemanticMemory,
     Mem0SemanticMemory,
+    MemorySettings,
+    MemorySettingsError,
     SemanticMemoryError,
     build_mem0_memory,
+    collection_name,
 )
 
-FAKE_KEY = "clave-ficticia-no-real-0001"
-FAKE_BASE_URL = "https://api.opencode.test/v1"
+FAKE_KEY = "valor-ficticio-no-real-0001"
+FAKE_BASE_URL = "http://ollama.test:11434"
 FAKE_PROFILE = "PERFIL-FICTICIO: Python y SQL. Contacto interno: no aplica."
 FAKE_CONTACT = "Contacto Ficticio Dominguez"
 FAKE_BAD_URL = "valor-no-url-ficticio"
@@ -89,10 +94,10 @@ class FailingMem0:
         raise RuntimeError(f"fallo con {FAKE_KEY} y {FAKE_PROFILE}")
 
 
-def _settings(**overrides: str) -> AiSettings:
-    values: dict[str, str] = {"base_url": FAKE_BASE_URL, "api_key": FAKE_KEY}
+def _settings(**overrides: Any) -> MemorySettings:
+    values: dict[str, Any] = {"base_url": FAKE_BASE_URL}
     values.update(overrides)
-    return AiSettings(**values)
+    return MemorySettings(**values)
 
 
 def _offer(**overrides: Any) -> OfferMemory:
@@ -322,11 +327,14 @@ def capturing_mem0(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     return _CapturingMemoryClass.captured
 
 
-def test_models_and_qdrant_url_are_passed_to_mem0(
+def test_build_mem0_memory_configura_ollama_y_qdrant(
     tmp_path: Path, capturing_mem0: dict[str, Any]
 ) -> None:
+    """Escenario 3: embedder `ollama`, Qdrant con las mismas dimensiones, chat."""
     settings = _settings(
-        chat_model="opencode-go/modelo-ficticio",
+        base_url="http://ollama.test:11434/",
+        embedding_model="Modelo-Ficticio:v2",
+        embedding_dims=384,
         qdrant_url="http://127.0.0.1:6399",
     )
 
@@ -334,14 +342,58 @@ def test_models_and_qdrant_url_are_passed_to_mem0(
 
     assert built == "memoria-doble"
     config = capturing_mem0["config"]
-    assert config["llm"]["provider"] == "openai"
-    assert config["llm"]["config"]["model"] == "opencode-go/modelo-ficticio"
-    assert config["llm"]["config"]["openai_base_url"] == FAKE_BASE_URL
-    assert config["embedder"]["provider"] == "openai"
-    assert config["embedder"]["config"]["model"] == EMBEDDING_MODEL
-    assert config["embedder"]["config"]["openai_base_url"] == FAKE_BASE_URL
-    assert config["vector_store"]["provider"] == "qdrant"
-    assert config["vector_store"]["config"]["url"] == "http://127.0.0.1:6399"
+    assert config["embedder"] == {
+        "provider": "ollama",
+        "config": {
+            "model": "Modelo-Ficticio:v2",
+            "ollama_base_url": "http://ollama.test:11434/",
+            "embedding_dims": 384,
+        },
+    }
+    assert config["vector_store"] == {
+        "provider": "qdrant",
+        "config": {
+            "collection_name": "job_helper_memory_modelo-ficticio_v2_384",
+            "embedding_model_dims": 384,
+            "url": "http://127.0.0.1:6399",
+        },
+    }
+    assert config["llm"] == {
+        "provider": "openai",
+        "config": {
+            "model": CHAT_MODEL,
+            "api_key": PLACEHOLDER_KEY,
+            "openai_base_url": "http://ollama.test:11434/v1",
+        },
+    }
+
+
+def test_fallo_de_from_config_es_error_de_memoria_sin_causa_ni_valores(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Escenario 7 / CB-03: Ollama o Qdrant caídos salen como `SemanticMemoryError`."""
+
+    class _FailingMemoryClass:
+        @staticmethod
+        def from_config(config: dict[str, Any]) -> None:
+            raise ConnectionError(f"sin conexión a {FAKE_BASE_URL} {FAKE_KEY}")
+
+    stub = types.ModuleType("mem0")
+    stub.Memory = _FailingMemoryClass  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "mem0", stub)
+    for key in ("MEM0_TELEMETRY", "MEM0_DIR"):
+        monkeypatch.setenv(key, "previo")
+        monkeypatch.delenv(key)
+
+    with pytest.raises(SemanticMemoryError) as excinfo:
+        build_mem0_memory(_settings(), data_dir=tmp_path)
+
+    rendered = "".join(traceback.format_exception(excinfo.value))
+    assert "ConnectionError" in str(excinfo.value)
+    assert excinfo.value.__cause__ is None
+    for text in (str(excinfo.value), repr(excinfo.value), rendered):
+        assert FAKE_KEY not in text
+        assert FAKE_BASE_URL not in text
 
 
 def test_config_de_mem0_queda_bajo_data_dir(
@@ -506,129 +558,140 @@ def test_mem0_dir_overrides_the_environment(tmp_path: Path) -> None:
     ("field", "value"),
     [
         ("base_url", FAKE_BAD_URL),
-        ("base_url", "ftp://api.opencode.test/v1"),
+        ("base_url", "ftp://ollama.test"),
         ("base_url", "https://"),
-        ("base_url", "api.opencode.test/v1"),
+        ("base_url", "ollama.test:11434"),
         ("qdrant_url", FAKE_BAD_URL),
         ("qdrant_url", "ftp://127.0.0.1:6334"),
         ("qdrant_url", "http://"),
         ("qdrant_url", "127.0.0.1:6334"),
     ],
 )
-def test_url_de_opencode_invalida_nombra_la_variable_sin_valor(
-    field: str, value: str
-) -> None:
-    """Escenario 1: una URL que no es http o https con host falla al construir.
-
-    El mensaje nombra el campo (`OPENCODE_BASE_URL` o `qdrant_url`) y no el valor.
-    """
-    with pytest.raises(AiSettingsError) as excinfo:
+def test_url_invalida_nombra_la_variable_sin_valor(field: str, value: str) -> None:
+    """Escenario 5: una URL que no es http o https con host falla al construir."""
+    with pytest.raises(MemorySettingsError) as excinfo:
         _settings(**{field: value})
 
     message = str(excinfo.value)
-    expected_name = "OPENCODE_BASE_URL" if field == "base_url" else "qdrant_url"
+    expected_name = "OLLAMA_BASE_URL" if field == "base_url" else "qdrant_url"
     assert expected_name in message
     assert value not in message
-    assert FAKE_KEY not in message
 
 
 def test_from_env_con_url_invalida_nombra_la_variable_sin_valor() -> None:
-    """Escenario 1 desde el entorno: la validación también corre en `from_env`."""
-    with pytest.raises(AiSettingsError) as excinfo:
-        AiSettings.from_env(
-            {"OPENCODE_BASE_URL": FAKE_BAD_URL, "OPENCODE_API_KEY": FAKE_KEY}
-        )
+    """Escenario 5 desde el entorno: la validación también corre en `from_env`."""
+    with pytest.raises(MemorySettingsError) as excinfo:
+        MemorySettings.from_env({"OLLAMA_BASE_URL": FAKE_BAD_URL})
 
-    assert "OPENCODE_BASE_URL" in str(excinfo.value)
+    assert "OLLAMA_BASE_URL" in str(excinfo.value)
     assert FAKE_BAD_URL not in str(excinfo.value)
 
 
 def test_urls_http_y_https_con_host_se_aceptan() -> None:
-    settings = AiSettings(
-        base_url="http://127.0.0.1:8080/v1",
-        api_key=FAKE_KEY,
-        qdrant_url="https://qdrant.test:6333",
+    settings = MemorySettings(
+        base_url="http://127.0.0.1:11434", qdrant_url="https://qdrant.test:6333"
     )
 
-    assert settings.base_url == "http://127.0.0.1:8080/v1"
+    assert settings.base_url == "http://127.0.0.1:11434"
     assert settings.qdrant_url == "https://qdrant.test:6333"
 
 
-def test_embedding_model_is_fixed_and_qdrant_default_is_localhost() -> None:
-    settings = _settings()
+def test_ajustes_por_defecto() -> None:
+    """Escenario 2: solo `OLLAMA_BASE_URL` con valor."""
+    settings = MemorySettings.from_env({"OLLAMA_BASE_URL": FAKE_BASE_URL})
 
-    assert settings.embedding_model == "text-embedding-3-small"
-    assert settings.qdrant_url == "http://127.0.0.1:6334"
-
-
-def test_chat_model_defaults_to_opencode_hy4_flash() -> None:
-    assert _settings().chat_model == "opencode-go/hy4-flash"
-
-
-def test_from_env_uses_default_chat_model_when_unset() -> None:
-    settings = AiSettings.from_env(
-        {"OPENCODE_BASE_URL": FAKE_BASE_URL, "OPENCODE_API_KEY": FAKE_KEY}
-    )
-
-    assert settings.chat_model == "opencode-go/hy4-flash"
     assert settings.base_url == FAKE_BASE_URL
+    assert settings.embedding_model == "nomic-embed-text"
+    assert settings.embedding_dims == 768
+    assert settings.qdrant_url == "http://127.0.0.1:6334"
+    assert collection_name(settings) == "job_helper_memory_nomic-embed-text_768"
 
 
-def test_from_env_uses_default_chat_model_when_blank() -> None:
-    settings = AiSettings.from_env(
+def test_modelo_y_dimensiones_en_blanco_usan_los_valores_por_defecto() -> None:
+    """RF-03: en blanco cuenta como ausente."""
+    settings = MemorySettings.from_env(
         {
-            "OPENCODE_BASE_URL": FAKE_BASE_URL,
-            "OPENCODE_API_KEY": FAKE_KEY,
-            "OPENCODE_CHAT_MODEL": "   ",
+            "OLLAMA_BASE_URL": FAKE_BASE_URL,
+            "OLLAMA_EMBEDDING_MODEL": "   ",
+            "OLLAMA_EMBEDDING_DIMS": "  ",
         }
     )
 
-    assert settings.chat_model == "opencode-go/hy4-flash"
+    assert settings.embedding_model == "nomic-embed-text"
+    assert settings.embedding_dims == 768
 
 
-def test_from_env_reads_chat_model_when_set() -> None:
-    settings = AiSettings.from_env(
+def test_from_env_lee_modelo_y_dimensiones() -> None:
+    settings = MemorySettings.from_env(
         {
-            "OPENCODE_BASE_URL": FAKE_BASE_URL,
-            "OPENCODE_API_KEY": FAKE_KEY,
-            "OPENCODE_CHAT_MODEL": "opencode-go/otro-ficticio",
+            "OLLAMA_BASE_URL": FAKE_BASE_URL,
+            "OLLAMA_EMBEDDING_MODEL": "modelo-ficticio",
+            "OLLAMA_EMBEDDING_DIMS": " 1024 ",
         }
     )
 
-    assert settings.chat_model == "opencode-go/otro-ficticio"
+    assert settings.embedding_model == "modelo-ficticio"
+    assert settings.embedding_dims == 1024
 
 
-@pytest.mark.parametrize("missing", ["OPENCODE_BASE_URL", "OPENCODE_API_KEY"])
-def test_missing_setting_names_the_variable_not_a_value(missing: str) -> None:
-    env = {"OPENCODE_BASE_URL": FAKE_BASE_URL, "OPENCODE_API_KEY": FAKE_KEY}
-    del env[missing]
+@pytest.mark.parametrize("raw", ["abc", "0", "-3", "768.5", "1e3", "٣٣", "7 7"])
+def test_dimensiones_invalidas_fallan(raw: str) -> None:
+    """Escenario 4: el error nombra la variable y no repite el valor."""
+    with pytest.raises(MemorySettingsError) as excinfo:
+        MemorySettings.from_env(
+            {"OLLAMA_BASE_URL": FAKE_BASE_URL, "OLLAMA_EMBEDDING_DIMS": raw}
+        )
 
-    with pytest.raises(AiSettingsError) as excinfo:
-        AiSettings.from_env(env)
+    assert "OLLAMA_EMBEDDING_DIMS" in str(excinfo.value)
+    assert raw not in str(excinfo.value)
 
-    assert missing in str(excinfo.value)
-    assert FAKE_KEY not in str(excinfo.value)
+
+@pytest.mark.parametrize("dims", [0, -1, True, 7.5])
+def test_dimensiones_invalidas_en_el_constructor_fallan(dims: Any) -> None:
+    with pytest.raises(MemorySettingsError, match="OLLAMA_EMBEDDING_DIMS"):
+        _settings(embedding_dims=dims)
 
 
 @pytest.mark.parametrize("blank", ["", "   "])
-def test_falta_la_clave_nombra_la_variable(blank: str) -> None:
-    """Escenario 2: una clave vacía cuenta como ausente y nombra la variable."""
-    with pytest.raises(AiSettingsError) as excinfo:
-        AiSettings.from_env(
-            {"OPENCODE_BASE_URL": FAKE_BASE_URL, "OPENCODE_API_KEY": blank}
-        )
+def test_falta_la_url_nombra_la_variable(blank: str) -> None:
+    """`from_env` exige `OLLAMA_BASE_URL`; en blanco cuenta como ausente."""
+    with pytest.raises(MemorySettingsError) as excinfo:
+        MemorySettings.from_env({"OLLAMA_BASE_URL": blank})
 
-    assert "OPENCODE_API_KEY" in str(excinfo.value)
+    assert "OLLAMA_BASE_URL" in str(excinfo.value)
 
 
-def test_api_key_is_not_in_repr() -> None:
-    settings = _settings()
+@pytest.mark.parametrize(
+    ("model", "dims", "expected"),
+    [
+        ("nomic-embed-text", 768, "job_helper_memory_nomic-embed-text_768"),
+        (
+            "Nomic-Embed-Text:latest",
+            768,
+            "job_helper_memory_nomic-embed-text_latest_768",
+        ),
+        ("org/modelo.v2", 1024, "job_helper_memory_org_modelo_v2_1024"),
+    ],
+)
+def test_collection_name_normaliza_el_modelo(
+    model: str, dims: int, expected: str
+) -> None:
+    """CB-02: minúsculas y todo lo ajeno a `a-z`, `0-9` y `-` pasa a `_`."""
+    assert (
+        collection_name(_settings(embedding_model=model, embedding_dims=dims))
+        == expected
+    )
 
-    assert FAKE_KEY not in repr(settings)
-    assert FAKE_KEY not in str(settings)
+
+def test_collection_name_cambia_con_modelo_y_dimensiones() -> None:
+    """RF-06: otro modelo u otras dimensiones dan otra colección, no la antigua."""
+    base = collection_name(_settings())
+    assert collection_name(_settings(embedding_dims=1024)) != base
+    assert collection_name(_settings(embedding_model="otro")) != base
+    assert base != "job_helper_memory"
 
 
-def test_errors_do_not_expose_api_key_or_profile() -> None:
+def test_errors_do_not_expose_secret_or_profile() -> None:
     memory = Mem0SemanticMemory(FailingMem0())
 
     with pytest.raises(SemanticMemoryError) as excinfo:
@@ -855,3 +918,166 @@ def test_fallo_al_listar_no_expone_clave() -> None:
     rendered = "".join(traceback.format_exception(excinfo.value))
     for text in (str(excinfo.value), repr(excinfo.value), rendered):
         assert FAKE_KEY not in text
+
+
+@pytest.mark.parametrize(
+    "env", [{}, {"OLLAMA_BASE_URL": "  "}, {"OLLAMA_BASE_URL": ""}]
+)
+def test_optional_from_env_sin_url_devuelve_none(env: dict[str, str]) -> None:
+    """RF-02 y CB-01: sin URL (o solo espacios) no se valida ninguna otra variable."""
+    assert MemorySettings.optional_from_env(env) is None
+    assert (
+        MemorySettings.optional_from_env({**env, "OLLAMA_EMBEDDING_DIMS": "abc"})
+        is None
+    )
+
+
+def test_optional_from_env_con_url_lee_como_from_env() -> None:
+    """RF-03: con URL, los ajustes son los de `from_env`."""
+    env = {
+        "OLLAMA_BASE_URL": FAKE_BASE_URL,
+        "OLLAMA_EMBEDDING_MODEL": "modelo-ficticio",
+        "OLLAMA_EMBEDDING_DIMS": "512",
+    }
+
+    assert MemorySettings.optional_from_env(env) == MemorySettings.from_env(env)
+
+
+def test_optional_from_env_con_url_invalida_nombra_la_variable() -> None:
+    """Escenario 5: con valor, una URL no válida falla nombrando la variable."""
+    with pytest.raises(MemorySettingsError, match="OLLAMA_BASE_URL"):
+        MemorySettings.optional_from_env({"OLLAMA_BASE_URL": "ftp://x.test"})
+
+
+def test_optional_from_env_con_dimensiones_invalidas_falla() -> None:
+    with pytest.raises(MemorySettingsError, match="OLLAMA_EMBEDDING_DIMS"):
+        MemorySettings.optional_from_env(
+            {"OLLAMA_BASE_URL": FAKE_BASE_URL, "OLLAMA_EMBEDDING_DIMS": "0"}
+        )
+
+
+class _FailingPort:
+    """Doble del puerto: falla al guardar con un error de la memoria."""
+
+    def __init__(self) -> None:
+        self.profile_calls = 0
+        self.offer_calls = 0
+        self.forget_calls = 0
+
+    def remember_profile(self, text: str) -> None:
+        self.profile_calls += 1
+        raise SemanticMemoryError(
+            "La memoria semántica no pudo guardar el perfil (OSError)."
+        )
+
+    def remember_offer(self, record: OfferMemory) -> None:
+        self.offer_calls += 1
+        raise SemanticMemoryError(
+            "La memoria semántica no pudo guardar la oferta (OSError)."
+        )
+
+    def forget_offers_saved_before(self, cutoff: datetime) -> int:
+        self.forget_calls += 1
+        raise SemanticMemoryError(
+            "La memoria semántica no pudo borrar las ofertas antiguas (OSError)."
+        )
+
+
+def test_best_effort_avisa_y_no_reintenta(caplog: pytest.LogCaptureFixture) -> None:
+    """Escenario 6: un solo aviso sin datos personales y sin reintentos."""
+    inner = _FailingPort()
+    memory = BestEffortSemanticMemory(inner)
+
+    with caplog.at_level(logging.WARNING, logger="job_helper.memory"):
+        memory.remember_profile(FAKE_PROFILE)
+        memory.remember_offer(_offer(description="DESCRIPCION-FICTICIA-SECRETA"))
+        memory.remember_offer(_offer())
+        memory.remember_profile(FAKE_PROFILE)
+
+    assert (inner.profile_calls, inner.offer_calls) == (1, 0)
+    records = [r for r in caplog.records if r.name == "job_helper.memory"]
+    assert len(records) == 1
+    assert records[0].levelno == logging.WARNING
+    text = records[0].getMessage()
+    assert "no disponible" in text
+    assert "se omite" in text
+    assert "OSError" in text
+    for forbidden in (FAKE_PROFILE, "DESCRIPCION-FICTICIA-SECRETA", "Analista", "http"):
+        assert forbidden not in text
+
+
+def test_best_effort_degrada_tambien_si_falla_una_oferta(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """RF-07: el fallo puede darse en una oferta; tras él no se reintenta."""
+    inner = _FailingPort()
+    inner.remember_profile = lambda text: None  # type: ignore[method-assign]
+    memory = BestEffortSemanticMemory(inner)
+
+    with caplog.at_level(logging.WARNING, logger="job_helper.memory"):
+        memory.remember_profile(FAKE_PROFILE)
+        memory.remember_offer(_offer())
+        memory.remember_offer(_offer())
+
+    assert inner.offer_calls == 1
+    assert len([r for r in caplog.records if r.name == "job_helper.memory"]) == 1
+
+
+def test_best_effort_delega_cuando_todo_va_bien(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    fake = FakeMem0()
+    memory = BestEffortSemanticMemory(Mem0SemanticMemory(fake))
+
+    with caplog.at_level(logging.WARNING, logger="job_helper.memory"):
+        memory.remember_profile(FAKE_PROFILE)
+        memory.remember_offer(_offer())
+
+    assert [name for name, _ in fake.calls] == ["delete_all", "add", "add"]
+    assert caplog.records == []
+    assert isinstance(memory, SemanticMemory)
+
+
+def test_best_effort_usa_el_logger_recibido() -> None:
+    records: list[logging.LogRecord] = []
+
+    class _Handler(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    logger = logging.getLogger("job_helper.test_propio")
+    logger.addHandler(_Handler())
+    logger.propagate = False
+    BestEffortSemanticMemory(_FailingPort(), logger=logger).remember_profile("x")
+
+    assert len(records) == 1
+
+
+def test_best_effort_no_captura_otros_errores() -> None:
+    """Un error que no es de la memoria no se silencia."""
+
+    class _Broken(_FailingPort):
+        def remember_profile(self, text: str) -> None:
+            raise ValueError("fallo ajeno")
+
+    with pytest.raises(ValueError):
+        BestEffortSemanticMemory(_Broken()).remember_profile("x")
+
+
+def test_best_effort_no_degrada_el_borrado() -> None:
+    """RF-08: el borrado delega y su fallo sale como error."""
+    inner = _FailingPort()
+    memory = BestEffortSemanticMemory(inner)
+
+    with pytest.raises(SemanticMemoryError):
+        memory.forget_offers_saved_before(CUTOFF)
+
+    assert inner.forget_calls == 1
+
+
+def test_memoria_desactivada_no_olvida_ninguna_oferta() -> None:
+    """RF-03: la memoria desactivada no guarda nada, así que no hay qué borrar."""
+    memory = DisabledSemanticMemory()
+    memory.remember_profile("perfil ficticio")
+
+    assert memory.forget_offers_saved_before(datetime.now(timezone.utc)) == 0

@@ -1,7 +1,8 @@
 """Raíz de composición del borrado manual de ofertas (RF-06).
 
 Solo la compone quien llama a `build_purge_old_offers_service`; la shortlist no
-la usa (RF-07). No lee el entorno: los ajustes llegan ya construidos en `ai`.
+la usa (RF-07). No lee el entorno: los ajustes llegan ya construidos en
+`memory_settings`.
 """
 
 from __future__ import annotations
@@ -17,8 +18,8 @@ from job_helper.application.purge_old_offers import (
 )
 from job_helper.infrastructure.ai.semantic_memory import (
     MEM0_HISTORY_FILE,
-    AiSettings,
     Mem0SemanticMemory,
+    MemorySettings,
     build_mem0_memory,
 )
 
@@ -26,7 +27,7 @@ from job_helper.infrastructure.ai.semantic_memory import (
 def build_purge_old_offers_service(
     *,
     data_dir: Path,
-    ai: AiSettings,
+    memory_settings: MemorySettings,
 ) -> Callable[[PurgeOldOffersCommand], PurgeOldOffersResult]:
     """Devuelve el caso de uso `purge_old_offers` listo para ejecutarse.
 
@@ -35,7 +36,7 @@ def build_purge_old_offers_service(
     """
     root = data_dir.expanduser().resolve()
     memory = Mem0SemanticMemory(
-        build_mem0_memory(ai, data_dir=root),
+        build_mem0_memory(memory_settings, data_dir=root),
         history_db_path=root / MEM0_HISTORY_FILE,
     )
     return purge_old_offers(
