@@ -1,6 +1,6 @@
 # job-helper
 
-job-helper es una ayuda personal para la búsqueda de empleo. Recoge ofertas de LinkedIn desde un Chrome controlado por CDP, las puntúa de forma determinista contra el perfil de la persona y le deja cada día una shortlist de hasta cinco ofertas. Puede guardar además una memoria semántica con Mem0, que es opcional y se activa con `OLLAMA_BASE_URL`: sus embeddings los calcula Ollama en local y Mem0 se llama sin inferencia, así que no extrae hechos. Ningún dato sale de la máquina, salvo que `OLLAMA_BASE_URL` apunte a un host remoto. La forma normal de listar las ofertas es el notebook `notebooks/daily_shortlist.ipynb`, de Jupyter. El paquete Python está en `src/job_helper/`, y las capas y sus fronteras están en `docs/ARCHITECTURE.md`.
+job-helper es una ayuda personal para la búsqueda de empleo. Recoge ofertas de LinkedIn desde un Chrome controlado por CDP, las puntúa de forma determinista contra el perfil de la persona y le deja cada día una shortlist de hasta cinco ofertas. Puede guardar además una memoria semántica con Mem0, que es opcional y se activa con `OLLAMA_BASE_URL`: sus embeddings los calcula Ollama en local y Mem0 se llama sin inferencia, así que no extrae hechos. Sin variables de Telegram ni `OLLAMA_BASE_URL` remota, los datos de la shortlist no salen de la máquina. Con memoria, los textos van a Ollama según la URL configurada. Con las dos variables de Telegram, al terminar bien la shortlist se envía por HTTPS un resumen de las ofertas a la API de Telegram; ver «Telegram (opcional)». La forma normal de listar las ofertas es el notebook `notebooks/daily_shortlist.ipynb`, de Jupyter. El paquete Python está en `src/job_helper/`, y las capas y sus fronteras están en `docs/ARCHITECTURE.md`.
 
 ## Inicio rápido
 
@@ -83,6 +83,19 @@ Para activarla:
 
 4. Arranca Jupyter con `uv run --env-file .env jupyter lab`.
 
+## Telegram (opcional)
+
+Tras una shortlist exitosa, job-helper puede enviar un mensaje al chat que configures en Telegram para avisarte y revisar las ofertas sin abrir el notebook. La puntuación y la lista en el notebook no dependen de ello. El autor original encuadra ese envío en el interés legítimo de la búsqueda de empleo (RGPD 6.1.f), como propone en `docs/dpia.md`; quien usa el fork debe revisar esa base jurídica. Las activan `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID` en el entorno (por ejemplo `.env` cargado al arrancar Jupyter):
+
+- **Sin las dos variables** (ausentes o en blanco): la ejecución diaria se comporta como hasta ahora; no hay llamada a la API de Telegram.
+- **Con las dos variables:** tras construir la shortlist, se envía un mensaje con cada oferta de la lista: título, empresa, modalidad, ubicación si existe, puntuación total de encaje y URL. Si ninguna oferta supera el umbral, el mensaje avisa brevemente de que hoy no hay shortlist.
+- **Solo una variable definida:** la ejecución para antes de conectar con Chrome y el mensaje nombra la variable que falta (`TELEGRAM_BOT_TOKEN` o `TELEGRAM_CHAT_ID`).
+- **La API no responde o devuelve error:** la función devuelve la shortlist igual; el fallo queda en el log sin token, sin chat id ni otros secretos.
+
+El mensaje no incluye la descripción completa de la oferta ni el contacto de contratación (`hiring_contact`). No se guarda historial de mensajes en disco. La llamada usa HTTPS a `api.telegram.org`. Quien activa el bot evalúa a Telegram como destinatario del resumen; `docs/security.md` y `docs/dpia.md` describen el flujo.
+
+Para activarlo, añade las dos variables a `.env` (`.env.example` trae los nombres) y arranca Jupyter con `uv run --env-file .env jupyter lab`, como en el paso 6 del inicio rápido.
+
 ## Perfil y criterios
 
 Los ficheros reales `profile.md` y `criteria.yaml` no se suben: `.gitignore` los deja fuera. El repositorio solo guarda las plantillas `profile.example.md` y `criteria.example.yaml`.
@@ -127,7 +140,7 @@ Abre `notebooks/daily_shortlist.ipynb` y ejecuta las celdas en orden, de arriba 
 
 1. **Preparar el entorno.** La celda comprueba que existen `profile.md` y `criteria.yaml` en la raíz; si falta alguno, lo nombra.
 2. **Primer login de LinkedIn**, solo si no hay sesión guardada. La celda llama a `bootstrap.first_login()`, que abre Chrome con el perfil dedicado, imprime un aviso y no termina hasta que cierres el navegador. Busca la ventana —puede estar detrás de Jupyter o en otro espacio—, ve a `linkedin.com`, inicia sesión y cierra Chrome por completo. Esa celda solo deja la cookie de sesión en el perfil: no borra la shortlist ni escribe datos.
-3. **Listar las ofertas.** Antes, abre Chrome con el script `open_chrome` (ver «Chrome y sesión de LinkedIn») y no lo cierres mientras usas el listado. La celda llama a `list_daily_shortlist`, de `job_helper.bootstrap`, que valida la configuración de la memoria si `OLLAMA_BASE_URL` está definida, se conecta al Chrome abierto en un hilo propio —Jupyter tiene un loop de asyncio donde la API síncrona de Playwright no arranca— y corta la conexión al terminar, también si falla. La conexión no termina Chrome. Si LinkedIn pide verificación, detecta actividad inusual o cierra la sesión, Chrome queda abierto en la página de riesgo hasta que la persona lo cierra (ver «Freno de riesgo y log de ejecuciones»). Puede tardar varios minutos.
+3. **Listar las ofertas.** Antes, abre Chrome con el script `open_chrome` (ver «Chrome y sesión de LinkedIn») y no lo cierres mientras usas el listado. La celda llama a `list_daily_shortlist`, de `job_helper.bootstrap`, que valida la configuración de la memoria si `OLLAMA_BASE_URL` está definida y la de Telegram si hay credenciales, se conecta al Chrome abierto en un hilo propio —Jupyter tiene un loop de asyncio donde la API síncrona de Playwright no arranca— y corta la conexión al terminar, también si falla. Si Telegram está activo y la shortlist termina bien, envía el mensaje antes de devolver el resultado. La conexión no termina Chrome. Si LinkedIn pide verificación, detecta actividad inusual o cierra la sesión, Chrome queda abierto en la página de riesgo hasta que la persona lo cierra (ver «Freno de riesgo y log de ejecuciones»). Puede tardar varios minutos.
 4. **Ver el resultado.** La celda muestra las ofertas con sus seis subpuntuaciones, su total y sus señales de confianza, o un mensaje si ninguna supera el umbral.
 
 Los errores conocidos se muestran con su mensaje; los técnicos, con un texto genérico y sin trazas. La sección final «Solución de problemas» del notebook recoge la verificación de LinkedIn, la actividad inusual, la sesión cerrada, el campo obligatorio `preferences.desired_seniority` de `criteria.yaml`, los ficheros ausentes, el error técnico, `data/run-block` y los avisos de Qdrant y TensorFlow Lite.
@@ -244,7 +257,7 @@ Trazas de Langfuse: Langfuse es opcional y job-helper no lo necesita. Quien lo a
 El detalle de una oferta de LinkedIn puede nombrar a las personas de su equipo de contratación. job-helper lee esos nombres y cargos al extraer el detalle de la oferta. Aviso conforme al artículo 14 del RGPD, publicado aquí por ser la información individual desproporcionada (art. 14.5.b RGPD):
 
 - **Responsable:** quien ejecuta job-helper en su equipo. No hay organización detrás.
-- **Destinatarios:** el detalle de las ofertas no se envía a terceros. Con memoria semántica, el título y la descripción de cada oferta evaluada, que pueden mencionar al equipo, los procesa Ollama en el equipo de quien ejecuta job-helper; no hay encargado del tratamiento por este concepto.
+- **Destinatarios:** sin Telegram ni memoria remota, el detalle no sale del equipo. Con memoria semántica, el título y la descripción de cada oferta evaluada, que pueden mencionar al equipo, los procesa Ollama en el equipo de quien ejecuta job-helper; no hay encargado del tratamiento por este concepto. Con las dos variables de Telegram, el resumen de la shortlist (título, empresa, modalidad, ubicación si existe, puntuación total y URL) llega a la API de Telegram; no va el contacto de contratación ni la descripción completa.
 - **Finalidad:** saber quién contrata antes de decidir si la persona busca o contacta ese perfil, en su propia búsqueda de empleo.
 - **Datos tratados:** nombre y cargo tal como aparecen en la sección pública «Conoce al equipo de contratación» de la oferta. La fuente es la oferta pública de LinkedIn; los datos no se obtienen del interesado.
 - **Base jurídica:** interés legítimo (art. 6.1.f RGPD), con el test de tres partes de `docs/dpia.md`. El análisis es del autor original y quien usa este fork no lo ha revisado.
