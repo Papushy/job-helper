@@ -20,11 +20,16 @@ import pytest
 
 from job_helper.application.browser_session import BrowserSessionError
 from job_helper.application.run_brake import RiskDetectedError, RunBlockedError
+from job_helper.domain.fit_score import FitScore
+from job_helper.domain.modality import Modality
 from job_helper.domain.risk_signal import RiskSignal
-from job_helper.domain.shortlist import Shortlist
+from job_helper.domain.shortlist import ScoredOffer, Shortlist
 from job_helper.infrastructure.ai.semantic_memory import MemorySettingsError
 from job_helper.infrastructure.notifications import (
     telegram_notifier as telegram_notifier_module,
+)
+from job_helper.infrastructure.storage.shortlist_snapshot import (
+    JsonShortlistSnapshotStore,
 )
 from job_helper.shared.errors import DomainError, Kind
 
@@ -481,6 +486,46 @@ def test_devuelve_shortlist_si_telegram_falla(
 
     assert result is shortlist
     assert FakeChromeSession.instances[0].calls[-1] == "close"
+
+
+def _scored_offer(linkedin_id: str) -> ScoredOffer:
+    total = 88
+    fit = FitScore(
+        stack_fit=total,
+        seniority=total,
+        modality_and_location=total,
+        salary=total,
+        company_trust=total,
+        company_size=total,
+        total=total,
+    )
+    return ScoredOffer(
+        linkedin_id=linkedin_id,
+        title=f"Oferta {linkedin_id}",
+        company="Ejemplo Software S.L.",
+        modality=Modality.REMOTE,
+        url=f"https://www.linkedin.com/jobs/view/{linkedin_id}",
+        location="Madrid",
+        company_trust_signals=(),
+        company_size=None,
+        fit=fit,
+    )
+
+
+def test_persiste_instantanea_tras_shortlist_exitosa(
+    tmp_path: Path,
+    service_calls: dict[str, Any],
+) -> None:
+    """RF-01: tras una shortlist feliz se guarda `data/last-shortlist.json`."""
+    shortlist = Shortlist(offers=(_scored_offer("555"),))
+    service_calls["service"] = FakeService(result=shortlist)
+    data_dir = _paths(tmp_path)["data_dir"]
+
+    list_daily_shortlist(environ=_environ(), **_paths(tmp_path))
+
+    loaded = JsonShortlistSnapshotStore(data_dir / "last-shortlist.json").load()
+    assert loaded.offers[0].linkedin_id == "555"
+    assert loaded.offers[0].fit_total == 88
 
 
 def test_devuelve_shortlist_y_cierra_sesion(

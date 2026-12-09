@@ -1,6 +1,6 @@
 # job-helper
 
-job-helper es una ayuda personal para la búsqueda de empleo. Recoge ofertas de LinkedIn desde un Chrome controlado por CDP, las puntúa de forma determinista contra el perfil de la persona y le deja cada día una shortlist de hasta cinco ofertas. Puede guardar además una memoria semántica con Mem0, que es opcional y se activa con `OLLAMA_BASE_URL`: sus embeddings los calcula Ollama en local y Mem0 se llama sin inferencia, así que no extrae hechos. Sin variables de Telegram ni `OLLAMA_BASE_URL` remota, los datos de la shortlist no salen de la máquina. Con memoria, los textos van a Ollama según la URL configurada. Con las dos variables de Telegram, al terminar bien la shortlist se envía por HTTPS un resumen de las ofertas a la API de Telegram; ver «Telegram (opcional)». La forma normal de listar las ofertas es el notebook `notebooks/daily_shortlist.ipynb`, de Jupyter. El paquete Python está en `src/job_helper/`, y las capas y sus fronteras están en `docs/ARCHITECTURE.md`.
+job-helper es una ayuda personal para la búsqueda de empleo. Recoge ofertas de LinkedIn desde un Chrome controlado por CDP, las puntúa de forma determinista contra el perfil de la persona y le deja cada día una shortlist de hasta cinco ofertas. Con un CV canónico en `cv.md` y Ollama chat configurado, un CLI aparte puede redactar borradores de CV adaptado y cartas para ofertas de esa shortlist; no envía candidaturas ni genera PDF. Puede guardar además una memoria semántica con Mem0, que es opcional y se activa con `OLLAMA_BASE_URL`: sus embeddings los calcula Ollama en local y Mem0 se llama sin inferencia, así que no extrae hechos. Sin variables de Telegram ni `OLLAMA_BASE_URL` remota, los datos de la shortlist no salen de la máquina. Con memoria o redacción asistida, los textos van a Ollama según la URL configurada. Con las dos variables de Telegram, al terminar bien la shortlist se envía por HTTPS un resumen de las ofertas a la API de Telegram; ver «Telegram (opcional)». La forma normal de listar las ofertas es el notebook `notebooks/daily_shortlist.ipynb`, de Jupyter. El paquete Python está en `src/job_helper/`, y las capas y sus fronteras están en `docs/ARCHITECTURE.md`.
 
 ## Inicio rápido
 
@@ -21,6 +21,7 @@ Los comandos son de PowerShell, en Windows, y se ejecutan desde la raíz del pro
    ```powershell
    Copy-Item profile.example.md profile.md
    Copy-Item criteria.example.yaml criteria.yaml
+   Copy-Item cv.example.md cv.md
    ```
 
 4. Comprueba el proyecto con las cuatro verificaciones:
@@ -140,7 +141,7 @@ Abre `notebooks/daily_shortlist.ipynb` y ejecuta las celdas en orden, de arriba 
 
 1. **Preparar el entorno.** La celda comprueba que existen `profile.md` y `criteria.yaml` en la raíz; si falta alguno, lo nombra.
 2. **Primer login de LinkedIn**, solo si no hay sesión guardada. La celda llama a `bootstrap.first_login()`, que abre Chrome con el perfil dedicado, imprime un aviso y no termina hasta que cierres el navegador. Busca la ventana —puede estar detrás de Jupyter o en otro espacio—, ve a `linkedin.com`, inicia sesión y cierra Chrome por completo. Esa celda solo deja la cookie de sesión en el perfil: no borra la shortlist ni escribe datos.
-3. **Listar las ofertas.** Antes, abre Chrome con el script `open_chrome` (ver «Chrome y sesión de LinkedIn») y no lo cierres mientras usas el listado. La celda llama a `list_daily_shortlist`, de `job_helper.bootstrap`, que valida la configuración de la memoria si `OLLAMA_BASE_URL` está definida y la de Telegram si hay credenciales, se conecta al Chrome abierto en un hilo propio —Jupyter tiene un loop de asyncio donde la API síncrona de Playwright no arranca— y corta la conexión al terminar, también si falla. Si Telegram está activo y la shortlist termina bien, envía el mensaje antes de devolver el resultado. La conexión no termina Chrome. Si LinkedIn pide verificación, detecta actividad inusual o cierra la sesión, Chrome queda abierto en la página de riesgo hasta que la persona lo cierra (ver «Freno de riesgo y log de ejecuciones»). Puede tardar varios minutos.
+3. **Listar las ofertas.** Antes, abre Chrome con el script `open_chrome` (ver «Chrome y sesión de LinkedIn») y no lo cierres mientras usas el listado. La celda llama a `list_daily_shortlist`, de `job_helper.bootstrap`, que valida la configuración de la memoria si `OLLAMA_BASE_URL` está definida y la de Telegram si hay credenciales, se conecta al Chrome abierto en un hilo propio —Jupyter tiene un loop de asyncio donde la API síncrona de Playwright no arranca— y corta la conexión al terminar, también si falla. Si la shortlist termina bien, guarda la instantánea en `data/last-shortlist.json` (fecha UTC y hasta cinco ofertas con sus metadatos de puntuación) antes de notificar por Telegram, si aplica. Si Telegram está activo y la shortlist termina bien, envía el mensaje antes de devolver el resultado. La conexión no termina Chrome. Si LinkedIn pide verificación, detecta actividad inusual o cierra la sesión, Chrome queda abierto en la página de riesgo hasta que la persona lo cierra (ver «Freno de riesgo y log de ejecuciones»). Puede tardar varios minutos.
 4. **Ver el resultado.** La celda muestra las ofertas con sus seis subpuntuaciones, su total y sus señales de confianza, o un mensaje si ninguna supera el umbral.
 
 Los errores conocidos se muestran con su mensaje; los técnicos, con un texto genérico y sin trazas. La sección final «Solución de problemas» del notebook recoge la verificación de LinkedIn, la actividad inusual, la sesión cerrada, el campo obligatorio `preferences.desired_seniority` de `criteria.yaml`, los ficheros ausentes, el error técnico, `data/run-block` y los avisos de Qdrant y TensorFlow Lite.
@@ -186,6 +187,26 @@ finally:
 
 `MemorySettings.optional_from_env()` devuelve `None` si `OLLAMA_BASE_URL` falta o está en blanco. Si está definida, lee también `OLLAMA_EMBEDDING_MODEL` (por defecto `nomic-embed-text`) y `OLLAMA_EMBEDDING_DIMS` (por defecto `768`), como `MemorySettings.from_env()`.
 
+## Documentos de candidatura
+
+El perfil en `profile.md` sirve para puntuar ofertas; el CV canónico en `cv.md` es aparte y alimenta la redacción asistida. La plantilla ficticia es `cv.example.md` (ignorada por git al copiarla a `cv.md`). Tras una shortlist exitosa, `list_daily_shortlist` deja `data/last-shortlist.json` con `generated_at` en UTC y hasta cinco entradas ordenadas (`linkedin_id`, título, empresa, URL y `fit_total`). La generación de candidatura usa esa instantánea; no sustituye al notebook ni corre sola.
+
+El CLI es `python -m job_helper.bootstrap.generate_application_documents`. Exige `OLLAMA_BASE_URL` y `OLLAMA_CHAT_MODEL` en el entorno (ver `.env.example`; la memoria semántica de embeddings es independiente y opcional). Antes de abrir Chrome valida Ollama chat y muestra la instantánea guardada. Selecciona ofertas con `--offer` repetible o listas separadas por comas: posiciones `1`–`5` de la instantánea o el `linkedin_id`. Por defecto lee `cv.md`, `data/`, `profile.md` y `criteria.yaml` en la raíz del proyecto; `--cv` y `--data-dir` cambian rutas. Si ya hay Markdown bajo `data/applications/<linkedin_id>/`, pide confirmación antes de sobrescribir; `--yes` la salta.
+
+Abre la misma sesión CDP que la shortlist: en otra terminal, deja Chrome con `open_chrome` y no lo cierres. Por cada oferta vuelve a leer el detalle en LinkedIn con el freno de riesgo activo, envía a Ollama el CV canónico completo, la descripción actual del puesto y metadatos de la oferta (título, empresa, total de encaje), y escribe cinco ficheros Markdown en `data/applications/<linkedin_id>/`:
+
+- `adapted-cv.es.md` y `adapted-cv.en.md`
+- `cover-letter.es.md` y `cover-letter.en.md`
+- `honesty-checklist.md` (puntos del puesto enlazados a secciones del CV canónico)
+
+El contacto de contratación no entra en los prompts ni en los artefactos. Los textos son borradores para revisión humana; el código no envía candidaturas a LinkedIn ni genera PDF. Si alguna oferta falla, el resto puede seguir y el proceso termina con código distinto de cero. Los errores conocidos muestran mensaje seguro en stderr; ante riesgo detectado, Chrome puede quedar abierto como en la shortlist.
+
+Ejemplo en PowerShell, con `.env` cargado:
+
+```powershell
+uv run --env-file .env python -m job_helper.bootstrap.generate_application_documents --offer 1 --offer 43210
+```
+
 ## Freno de riesgo y log de ejecuciones
 
 `detect_risk`, en `job_helper.domain.risk_signal`, clasifica una página por su URL, su título y los frames visibles, y devuelve `CAPTCHA`, `UNUSUAL_ACTIVITY`, `SESSION_CLOSED` o ninguna señal. No lee el contenido HTML. Cada señal lleva el marcador que coincidió y su origen, que es `url`, `título` o `iframe`. Los frames de telemetría conocidos (`li.protechts.net`, `cs.ns1p.net`, `merchantpool1.linkedin.com` y `www.google.com/recaptcha/enterprise/anchor`) se descartan antes de cualquier otra comprobación, así que no frenan aunque su URL lleve `uc=scraping`. Un iframe frena solo si es visible y su URL tiene `/checkpoint`, `captcha` o `uc=scraping`. Las URLs de los frames no se guardan en el registro, en los errores ni en los logs. La recolección observa cada página tras la carga y otra vez tras el desplazamiento o la lectura. `RunBrake`, en `job_helper.application.run_brake`, para la ejecución con `RiskDetectedError` ante una señal, escribe el bloqueo y deja el registro. Tras una `RiskDetectedError`, `list_daily_shortlist` deja Chrome abierto en la página de riesgo: `keep_open()` suelta Playwright, pero no borra el puerto ni termina el proceso. La verificación puede ser invisible y servirse en un iframe, así que se resuelve en esa ventana; después la persona cierra Chrome, borra `data/run-block` y vuelve a ejecutar la celda. Ante cualquier otro error, la conexión se corta con `close()` y Chrome sigue abierto hasta que la persona lo cierra.
@@ -203,22 +224,24 @@ Protección de los dos ficheros al escribirlos:
 
 ## Datos locales y borrado
 
-`data/` está ignorado por git y contiene los datos locales de la shortlist. Las tres rutas de Mem0 existen solo si se ha usado la memoria semántica:
+`data/` está ignorado por git y contiene los datos locales de la shortlist y, si aplica, de candidatura y memoria.
 
+- `data/last-shortlist.json`: la última instantánea de shortlist exitosa (fecha UTC y metadatos de hasta cinco ofertas). La sobreescribe cada listado que termina bien; la generación de candidatura la lee.
+- `data/applications/<linkedin_id>/`: borradores Markdown de candidatura por oferta, solo si se ejecutó el CLI de generación; cinco ficheros por carpeta, como en «Documentos de candidatura».
 - `data/offer-state.sqlite`: el ID de LinkedIn, el estado de cada oferta (visto, rechazado o aplicado) y la fecha de marcado en UTC. No guarda descripciones.
 - `data/mem0-qdrant/`: los vectores de la memoria semántica, con el texto original del perfil y de cada oferta evaluada, y sus metadatos locales (ID de LinkedIn, empresa, URL y total de encaje). Qdrant escucha solo en `127.0.0.1:6334`. Mem0 no extrae hechos de esos textos. El almacenamiento de Qdrant lo fija `.mem0/docker-compose.yml` (`../data/mem0-qdrant`); solo la carpeta de Mem0 deriva de `data_dir`.
 - `data/mem0_history.db`: el historial de Mem0, con los mismos textos y metadatos.
 - `data/mem0/`: la configuración de Mem0. `MEM0_DIR` la fija a esta carpeta, y no a `~/.mem0/`.
 - `data/runs.jsonl` y `data/run-block`: el log de ejecuciones y el fichero de bloqueo.
 
-Con `OLLAMA_BASE_URL`, Ollama recibe el texto del perfil y el título y la descripción de cada oferta evaluada para calcular los embeddings. Si la URL apunta a tu equipo, ningún dato sale de la máquina; si apunta a otro host, ese host recibe los textos y su tratamiento es responsabilidad de quien lo configura. Sin `OLLAMA_BASE_URL` no se calcula nada. Mem0 se llama sin inferencia. El ID, la empresa, la URL y el total de encaje se guardan como metadatos locales. El contacto de contratación (`hiring_contact`) no sale de la máquina: no entra en ningún texto de la memoria, en el estado, en los errores ni en los logs. La telemetría de Mem0 está desactivada en el código.
+Con `OLLAMA_BASE_URL`, Ollama recibe el texto del perfil y el título y la descripción de cada oferta evaluada para calcular los embeddings cuando la memoria está activa. El CLI de generación de candidatura usa el mismo `OLLAMA_BASE_URL` y además `OLLAMA_CHAT_MODEL`: por oferta seleccionada envía el CV canónico completo, la descripción actualizada del puesto y metadatos de la oferta, y devuelve los borradores en Markdown. Si la URL apunta a tu equipo, ningún dato sale de la máquina; si apunta a otro host, ese host recibe los textos y su tratamiento es responsabilidad de quien lo configura. Sin `OLLAMA_BASE_URL` no se calculan embeddings ni se puede usar el chat de redacción. Mem0 se llama sin inferencia. El ID, la empresa, la URL y el total de encaje se guardan como metadatos locales. El contacto de contratación (`hiring_contact`) no sale de la máquina: no entra en ningún texto de la memoria, en los artefactos de candidatura, en el estado, en los errores ni en los logs. La telemetría de Mem0 está desactivada en el código.
 
 Plazos de la memoria: cada oferta guardada lleva en sus metadatos locales `saved_at`, la fecha de guardado en UTC. El código aplica estos valores, que quien usa la herramienta tiene pendientes de decidir:
 
 - **Bloqueo a los 30 días:** el texto original y los metadatos siguen en Qdrant y en el historial de Mem0, solo a efectos de conservación.
 - **Supresión 5 años después del bloqueo:** el borrado manual suprime el vector y las filas del historial de la oferta.
 
-El perfil en la memoria se reemplaza en cada ejecución. El estado de las ofertas, el log y el fichero de bloqueo se conservan hasta que se borran a mano. No hay borrado automático.
+El perfil en la memoria se reemplaza en cada ejecución. La instantánea de shortlist, los artefactos bajo `data/applications/`, el estado de las ofertas, el log y el fichero de bloqueo se conservan hasta que se borran a mano. No hay borrado automático de candidaturas ni de la instantánea.
 
 El borrado de ofertas antiguas es una llamada que hace la persona; la shortlist no borra nada. Necesita la memoria configurada: `OLLAMA_BASE_URL` y Qdrant en marcha.
 
@@ -261,9 +284,10 @@ El detalle de una oferta de LinkedIn puede nombrar a las personas de su equipo d
 - **Finalidad:** saber quién contrata antes de decidir si la persona busca o contacta ese perfil, en su propia búsqueda de empleo.
 - **Datos tratados:** nombre y cargo tal como aparecen en la sección pública «Conoce al equipo de contratación» de la oferta. La fuente es la oferta pública de LinkedIn; los datos no se obtienen del interesado.
 - **Base jurídica:** interés legítimo (art. 6.1.f RGPD), con el test de tres partes de `docs/dpia.md`. El análisis es del autor original y quien usa este fork no lo ha revisado.
-- **Conservación:** el contacto de contratación solo vive en memoria durante la ejecución. No se escribe en disco, no sale de la máquina y no entra en la memoria semántica ni en el estado.
-  - **Sin memoria semántica:** el título y la descripción de la oferta no se guardan en disco.
+- **Conservación:** el contacto de contratación solo vive en memoria durante la ejecución. No se escribe en disco, no sale de la máquina y no entra en la memoria semántica, en los artefactos de candidatura ni en el estado.
+  - **Sin memoria semántica ni artefactos de candidatura:** el título y la descripción de la oferta no se guardan en disco salvo la instantánea de shortlist (`data/last-shortlist.json`), que solo lleva metadatos de puntuación, no el texto del puesto.
   - **Con memoria semántica:** el título y la descripción se guardan en Qdrant y en el historial local de Mem0, con el ID, la empresa, la URL y el total como metadatos. El código bloquea la oferta a los 30 días y la suprime 5 años después con el borrado manual de «Datos locales y borrado»; son valores pendientes de decisión de quien usa la herramienta.
+  - **Con generación de candidatura:** los cinco borradores Markdown por oferta quedan en `data/applications/<linkedin_id>/` hasta borrado manual. La descripción del refetch no se guarda como fichero aparte; solo circula hacia Ollama chat durante la generación.
 - **Derechos:** acceso, rectificación, supresión, limitación, portabilidad y oposición. Se ejercen hablando directamente con quien ejecuta job-helper, que atiende la petición sin tratamiento adicional.
 - **Más información:** `docs/dpia.md` y `docs/CONSTITUTION.md`, sección «Datos personales».
 

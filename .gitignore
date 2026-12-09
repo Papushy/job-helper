@@ -11,6 +11,7 @@ __pycache__/
 # Datos locales y salidas del proyecto
 # Ficheros reales de perfil y criterios (profile.example.md y criteria.example.yaml sí se versionan)
 profile.md
+cv.md
 criteria.yaml
 data/
 output/

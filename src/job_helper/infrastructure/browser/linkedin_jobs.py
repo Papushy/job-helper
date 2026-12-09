@@ -258,6 +258,15 @@ class LinkedInJobSearch:
             return ""
         return str(counter.first.inner_text(timeout=self._timeout_ms))
 
+    def refetch_description(self, *, url: str, brake: RunBrake) -> str:
+        """Vuelve a abrir la oferta por URL y devuelve la descripción visible.
+
+        Usa la misma secuencia de carga, pausa y desplazamiento que `open_offer`.
+        No devuelve `hiring_contact` ni otros campos del detalle.
+        """
+        html = self._load_offer_detail_html(url, brake=brake)
+        return extract_offer_detail(html).description
+
     def open_offer(self, card: JobOffer, *, brake: RunBrake) -> JobOffer:
         """Abre el detalle de la tarjeta por su URL y enriquece la oferta.
 
@@ -269,16 +278,8 @@ class LinkedInJobSearch:
         descripción puede no estar pintada todavía. No
         toca el presupuesto: quien cuenta las aperturas es el flujo de recolección.
         """
-        self._page.goto(card.url, wait_until=self._wait_until, timeout=self._timeout_ms)
-        self._page.wait_for_load_state(self._wait_until, timeout=self._timeout_ms)
-        text = self._page.content()
-        self._observe(brake)
-
-        self._sleeper(reading_delay(text))
-        self._page.mouse.wheel(0, self._scroll_pixels)
-        self._page.wait_for_load_state(self._wait_until, timeout=self._timeout_ms)
-        self._observe(brake)
-        detail = extract_offer_detail(self._page.content())
+        html = self._load_offer_detail_html(card.url, brake=brake)
+        detail = extract_offer_detail(html)
         return card.model_copy(
             update={
                 "description": detail.description,
@@ -287,6 +288,18 @@ class LinkedInJobSearch:
                 "company_size": detail.company_size,
             }
         )
+
+    def _load_offer_detail_html(self, url: str, *, brake: RunBrake) -> str:
+        self._page.goto(url, wait_until=self._wait_until, timeout=self._timeout_ms)
+        self._page.wait_for_load_state(self._wait_until, timeout=self._timeout_ms)
+        text = self._page.content()
+        self._observe(brake)
+
+        self._sleeper(reading_delay(text))
+        self._page.mouse.wheel(0, self._scroll_pixels)
+        self._page.wait_for_load_state(self._wait_until, timeout=self._timeout_ms)
+        self._observe(brake)
+        return self._page.content()
 
     def collect_offers(
         self,
