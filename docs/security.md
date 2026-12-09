@@ -1,6 +1,6 @@
 # Threat model
 
-Fecha: 2026-12-01 · Revisión: 2026-12-04 · Actualización descriptiva: 2026-12-08.
+Fecha: 2026-12-01 · Revisión: 2026-12-04 · Actualización descriptiva: 2026-12-09.
 
 El modelo de amenazas es del autor original. Quien usa este fork no ha revisado sus riesgos ni ha aceptado ninguno.
 
@@ -9,7 +9,7 @@ El modelo de amenazas es del autor original. Quien usa este fork no ha revisado 
 | Activo | Dónde está | Por qué importa |
 | --- | --- | --- |
 | Cookie de sesión li_at | Perfil .job-helper/ (ignorado) | Da acceso a la cuenta de LinkedIn |
-| Token de GitHub y, si se activa Langfuse, sus claves | .env (ignorado) | Permite abrir issues/PR y consultar trazas |
+| Token de GitHub, credenciales de Telegram si están activas y, si se activa Langfuse, sus claves | .env (ignorado) | Permite abrir issues/PR, enviar el resumen de la shortlist a Telegram y consultar trazas |
 | Perfil y criterios reales | profile.md y criteria.yaml (ignorados) | Contienen los datos de búsqueda de la persona |
 | Servicios locales | Ollama (`127.0.0.1:11434` por defecto), Qdrant de la memoria y Langfuse, todos opcionales | Calculan y guardan los vectores de la memoria y las trazas |
 | Perfil, descripciones de ofertas y memoria | data/mem0-qdrant, data/mem0_history.db, data/mem0 y data/offer-state.sqlite (ignorados) | Los ficheros de Mem0 y Qdrant existen solo si se usa la memoria: copias del texto original del perfil y de las ofertas evaluadas; las ofertas se bloquean a los 30 días y se suprimen con borrado manual 5 años después del bloqueo; `offer-state.sqlite` guarda solo el ID, el estado y la fecha de marcado, sin descripciones |
@@ -28,8 +28,9 @@ El proyecto no hace copias de seguridad de los ficheros reales (`.env`, `.job-he
 | Qdrant de la memoria y Langfuse, locales y opcionales | Solo 127.0.0.1 | Guardar los vectores de la memoria y registrar trazas |
 | Ollama local | Solo con `OLLAMA_BASE_URL`, por defecto en `127.0.0.1:11434`; recibe el texto del perfil y, por oferta, su título y su descripción | Calcular los embeddings de la memoria sin que salgan de la máquina |
 | LinkedIn | Servicio externo de origen de ofertas | Fuente pública de ofertas |
+| API de Telegram | Solo si `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID` están definidas y no en blanco | Recibe por HTTPS el texto del mensaje de shortlist en el chat configurado |
 
-No hay otros usuarios ni perfiles de acceso: el sistema es de una sola persona, en local y sin servicio remoto (`docs/CONSTITUTION.md`, «Alcance»).
+No hay otros usuarios ni perfiles de acceso: el sistema es de una sola persona, en local, sin servicio remoto ofrecido por el proyecto (`docs/CONSTITUTION.md`, «Alcance»). La transferencia a Telegram es opt-in y no cambia el uso local por defecto.
 
 ## Amenazas y mitigaciones
 
@@ -44,10 +45,11 @@ No hay otros usuarios ni perfiles de acceso: el sistema es de una sola persona, 
 | T-07 | Seguir navegando tras una señal de riesgo (CAPTCHA, actividad inusual o sesión cerrada) | Cookie de sesión y cuenta de LinkedIn | Freno fail-closed: `detect_risk` clasifica la URL, el título y los frames visibles de la página, sin leer su HTML; descarta los frames de telemetría conocidos antes de comprobar su visibilidad; un frame restante cuenta como visible si no se puede comprobar (RNF-02); no guarda URLs de frames; la recolección llama a `RunBrake.observe` en cada página al cargar, tras desplazar o leer y antes de extraer; RunBrake para la ejecución y escribe data/run-block, y las ejecuciones nuevas se rechazan hasta el borrado manual del fichero; Chrome queda abierto en la página de riesgo hasta que la persona lo cierra |
 | T-08 | Copias de descripciones de ofertas más allá del plazo de bloqueo | Qdrant y historial de Mem0 | Solo con memoria. Valores que aplica el código, pendientes de decisión: bloqueo a los 30 días y supresión 5 años después del bloqueo, con la función de borrado manual que describe el README; sin borrado automático en esta versión |
 | T-09 | Envío de textos a un destinatario no declarado por la telemetría de Mem0 | Perfil y ofertas evaluadas | Solo con memoria. `MEM0_TELEMETRY` vale `False` antes de crear el cliente, sin depender del entorno de la persona |
+| T-10 | Envío del resumen de la shortlist a Telegram | Título, empresa, modalidad, ubicación, puntuación y URL de las ofertas listadas | Finalidad: avisar al terminar la shortlist para revisar ofertas sin el notebook. Base jurídica propuesta del autor: interés legítimo de la búsqueda de empleo (RGPD 6.1.f), detalle en `docs/dpia.md`; quien usa el fork debe revisarla. Solo con las dos variables de Telegram. Activación opt-in; HTTPS a `api.telegram.org`; el formateo solo lee campos de `ScoredOffer`, sin `hiring_contact` ni descripción completa; sin historial del mensaje en disco; errores de envío en log sin token ni chat id; la shortlist se devuelve aunque falle el envío; quien activa el bot evalúa al operador de Telegram (DP-10, RGPD 28) |
 
 La recolección no persiste el contenido de las ofertas: lee las tarjetas de búsqueda, abre el detalle de las aptas con `open_offer` y devuelve una tupla en memoria. El equipo de contratación no se escribe en disco ni entra en el log. La única huella en disco de una apertura es la URL saneada que el freno registra como visita en `data/runs.jsonl`. Con la memoria activada, la shortlist sí guarda la descripción de las ofertas evaluadas en Qdrant y en el historial de Mem0, con bloqueo a los 30 días y supresión 5 años después (T-08); el `hiring_contact` no entra en esos almacenes.
 
-Con la memoria activada, T-02 solo se abre si `OLLAMA_BASE_URL` apunta a un host ajeno. T-01 se revisa si Mem0 pasa a inferir, si la puntuación pasa a usar un modelo o si el código empieza a leer su respuesta: el riesgo cambia y hay que reevaluarlo.
+Con la memoria activada, T-02 solo se abre si `OLLAMA_BASE_URL` apunta a un host ajeno. T-10 aplica solo con Telegram activo. T-01 se revisa si Mem0 pasa a inferir, si la puntuación pasa a usar un modelo o si el código empieza a leer su respuesta: el riesgo cambia y hay que reevaluarlo.
 
 ## Riesgo residual
 
@@ -59,4 +61,4 @@ La aceptación del riesgo residual está pendiente para quien usa la herramienta
 
 Documento orientativo: no certifica cumplimiento ni es asesoramiento jurídico.
 
-Fuente: `src/job_helper/infrastructure/browser/chrome_session.py`, `open_chrome.py`, `session_policy.py`, `risk_signal.py`, `run_brake.py`, `run_block.py`, `run_log.py`, `no_follow.py`, `search_url.py`, `job_card.py`, `offer_detail.py`, `linkedin_jobs.py`, `src/job_helper/infrastructure/ai/semantic_memory.py`, `offer_state.py`, `src/job_helper/application/build_daily_shortlist.py`, `src/job_helper/bootstrap/list_daily_shortlist.py`, `offer_state_store.py`; `.env.example`; `.langfuse/docker-compose.yml`; `.mem0/docker-compose.yml`; `README.md`; `.gitignore`; entrevista (2026-12-01).
+Fuente: `src/job_helper/infrastructure/browser/chrome_session.py`, `open_chrome.py`, `session_policy.py`, `risk_signal.py`, `run_brake.py`, `run_block.py`, `run_log.py`, `no_follow.py`, `search_url.py`, `job_card.py`, `offer_detail.py`, `linkedin_jobs.py`, `src/job_helper/infrastructure/ai/semantic_memory.py`, `offer_state.py`, `src/job_helper/infrastructure/notifications/telegram_notifier.py`, `telegram_settings.py`, `disabled_notifier.py`, `src/job_helper/application/build_daily_shortlist.py`, `shortlist_notifier.py`, `src/job_helper/bootstrap/list_daily_shortlist.py`, `offer_state_store.py`; `.env.example`; `.langfuse/docker-compose.yml`; `.mem0/docker-compose.yml`; `README.md`; `.gitignore`; entrevista (2026-12-01).

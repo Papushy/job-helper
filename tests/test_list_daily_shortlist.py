@@ -14,6 +14,7 @@ import importlib
 import threading
 from pathlib import Path
 from typing import Any
+from urllib.error import URLError
 
 import pytest
 
@@ -22,6 +23,9 @@ from job_helper.application.run_brake import RiskDetectedError, RunBlockedError
 from job_helper.domain.risk_signal import RiskSignal
 from job_helper.domain.shortlist import Shortlist
 from job_helper.infrastructure.ai.semantic_memory import MemorySettingsError
+from job_helper.infrastructure.notifications import (
+    telegram_notifier as telegram_notifier_module,
+)
 from job_helper.shared.errors import DomainError, Kind
 
 list_module = importlib.import_module("job_helper.bootstrap.list_daily_shortlist")
@@ -30,6 +34,8 @@ first_login = list_module.first_login
 DailyShortlistError = list_module.DailyShortlistError
 
 FAKE_BASE_URL = "http://127.0.0.1:11434"
+FAKE_TELEGRAM_TOKEN = "0123456789:ABCDEF_fake_bot_token_for_tests"
+FAKE_TELEGRAM_CHAT_ID = "-1001234567890"
 SECRET_IN_ERROR = "secreto-ficticio-28-en-mensaje-tecnico"
 PAGE = object()
 
@@ -115,6 +121,8 @@ def _reset_fake_chrome(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
     monkeypatch.delenv("OLLAMA_EMBEDDING_MODEL", raising=False)
     monkeypatch.delenv("OLLAMA_EMBEDDING_DIMS", raising=False)
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
 
 
 @pytest.fixture
@@ -403,6 +411,76 @@ def test_error_de_dominio_conocido_conserva_su_mensaje(
         list_daily_shortlist(environ=_environ(), **_paths(tmp_path))
 
     assert caught.value.message == "El estado de la oferta no se pudo guardar."
+
+
+def test_skips_telegram_without_env(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    service_calls: dict[str, Any],
+) -> None:
+    """Escenario 3: sin variables de Telegram no se llama a la API."""
+    shortlist = Shortlist(offers=())
+
+    def forbidden_urlopen(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("Telegram no debe llamarse sin credenciales")
+
+    monkeypatch.setattr(telegram_notifier_module, "urlopen", forbidden_urlopen)
+    service_calls["service"] = FakeService(result=shortlist)
+
+    result = list_daily_shortlist(environ=_environ(), **_paths(tmp_path))
+
+    assert result is shortlist
+
+
+@pytest.mark.parametrize(
+    ("extra", "missing"),
+    [
+        ({"TELEGRAM_BOT_TOKEN": FAKE_TELEGRAM_TOKEN}, "TELEGRAM_CHAT_ID"),
+        ({"TELEGRAM_CHAT_ID": FAKE_TELEGRAM_CHAT_ID}, "TELEGRAM_BOT_TOKEN"),
+    ],
+)
+def test_fails_before_chrome_when_telegram_incomplete(
+    tmp_path: Path,
+    service_calls: dict[str, Any],
+    extra: dict[str, str],
+    missing: str,
+) -> None:
+    """Escenario 4: una sola variable de Telegram para antes de Chrome."""
+    environ = {**_environ(), **extra}
+
+    with pytest.raises(DailyShortlistError) as caught:
+        list_daily_shortlist(environ=environ, **_paths(tmp_path))
+
+    assert missing in caught.value.message
+    assert FAKE_TELEGRAM_TOKEN not in caught.value.message
+    assert FAKE_TELEGRAM_CHAT_ID not in caught.value.message
+    assert FakeChromeSession.instances == []
+    assert service_calls["kwargs"] is None
+
+
+def test_devuelve_shortlist_si_telegram_falla(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    service_calls: dict[str, Any],
+) -> None:
+    """Escenario 5: un fallo de red en Telegram no altera la shortlist devuelta."""
+    shortlist = Shortlist(offers=())
+    service_calls["service"] = FakeService(result=shortlist)
+    environ = {
+        **_environ(),
+        "TELEGRAM_BOT_TOKEN": FAKE_TELEGRAM_TOKEN,
+        "TELEGRAM_CHAT_ID": FAKE_TELEGRAM_CHAT_ID,
+    }
+
+    def refused(*_args: object, **_kwargs: object) -> object:
+        raise URLError("red caída")
+
+    monkeypatch.setattr(telegram_notifier_module, "urlopen", refused)
+
+    result = list_daily_shortlist(environ=environ, **_paths(tmp_path))
+
+    assert result is shortlist
+    assert FakeChromeSession.instances[0].calls[-1] == "close"
 
 
 def test_devuelve_shortlist_y_cierra_sesion(

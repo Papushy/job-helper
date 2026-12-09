@@ -1,15 +1,15 @@
 # Evaluación de impacto en la protección de datos (DPIA)
 
-Reglamento (UE) 2016/679, art. 35. Fecha: 2026-12-01 · Revisión del análisis: 2026-12-03 · Actualización descriptiva: 2026-12-08.
+Reglamento (UE) 2016/679, art. 35. Fecha: 2026-12-01 · Revisión del análisis: 2026-12-03 · Actualización descriptiva: 2026-12-09.
 
-> Este análisis es del autor original del proyecto. Quien usa este fork no lo ha revisado: la base jurídica, las consultas legales, los plazos, las revisiones de riesgo y la aceptación del riesgo residual no son decisiones suyas. La actualización del 2026-12-08 describe el comportamiento del código (memoria semántica opcional y Windows) y no revalida las conclusiones.
+> Este análisis es del autor original del proyecto. Quien usa este fork no lo ha revisado: la base jurídica, las consultas legales, los plazos, las revisiones de riesgo y la aceptación del riesgo residual no son decisiones suyas. La actualización del 2026-12-09 describe la notificación opcional en Telegram y no revalida las conclusiones del autor ni sustituye la revisión de quien usa la herramienta.
 
 ## Datos del proyecto
 
 - **Rol en el tratamiento:** responsable.
 - **Interesados:** la persona que configura y usa el proyecto y las personas de terceros que aparecen en las ofertas leídas: reclutadores y equipos de contratación. Las ofertas públicas que los mencionan se tratan como datos personales de terceros (consulta legal del autor original, respondida el 2026-12-02). No se tratan datos de menores de 14 años.
 - **Categorías especiales:** no.
-- **Encargados:** ninguno para los embeddings de la memoria semántica: Ollama los calcula en local, sin transferencia a terceros. Un host remoto en `OLLAMA_BASE_URL` sería un encargado que la persona responsable debe evaluar (RGPD 28).
+- **Encargados:** ninguno para los embeddings de la memoria semántica mientras Ollama corre en local, sin transferencia a terceros. Un host remoto en `OLLAMA_BASE_URL` sería un encargado que la persona responsable debe evaluar (RGPD 28). Con Telegram activo, el operador de la API de Telegram recibe el mensaje de resumen; quien configura el bot lo evalúa (RGPD 28).
 - **Estado de la DPIA:** análisis del autor original, hecho el 2026-12-02 y revisado el 2026-12-03, con una revalidación del 2026-12-04 sin revisar. Quien usa este fork no lo ha revisado. El historial está al final de este documento.
 
 ## 1. Descripción del tratamiento y sus fines
@@ -22,6 +22,13 @@ El tratamiento incluye también la shortlist diaria y una memoria semántica opc
 - El ID de LinkedIn, la empresa, la URL y el total de encaje de cada oferta no se envían a la API: se guardan como metadatos locales en Mem0, en Qdrant (`data/mem0-qdrant`) y en el historial de Mem0 (`data/mem0_history.db`). La configuración de Mem0 queda en `data/mem0`. Qdrant escucha solo en `127.0.0.1`. El almacenamiento de Qdrant lo fija `.mem0/docker-compose.yml` (`../data/mem0-qdrant`); solo la carpeta de Mem0 deriva de `data_dir`.
 - La telemetría de Mem0 está desactivada: `MEM0_TELEMETRY` vale `False` antes de crear el cliente, sin depender del entorno de la persona.
 - `data/offer-state.sqlite` guarda solo el ID de LinkedIn, el estado de cada oferta (`visto`, `rechazado` o `aplicado`) y la fecha de marcado en UTC.
+
+Notificación opcional en Telegram, con `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID` definidas y no en blanco:
+
+- **Finalidad:** avisar a la persona usuaria en su chat de Telegram cuando la shortlist diaria termina bien, para revisar las ofertas sin abrir el notebook.
+- **Base jurídica (propuesta del autor original, sin revisión del fork):** interés legítimo de la búsqueda de empleo de la persona usuaria (RGPD 6.1.f), alineada con la finalidad principal del proyecto.
+- **Transferencia:** tras una shortlist exitosa, un POST HTTPS a `api.telegram.org` envía un texto con, por cada oferta listada, título, empresa, modalidad, ubicación si existe, puntuación total de encaje y URL; si la lista queda vacía, un aviso breve. No se envían `hiring_contact`, la descripción completa ni el texto del perfil. No se persiste el mensaje en disco.
+- **Sin variables:** no hay llamada a Telegram y el flujo local no cambia.
 
 Plazos de conservación:
 
@@ -47,6 +54,8 @@ Los datos se guardan en local y los ficheros reales están fuera de git; el puer
 
 Proporcionalidad de los embeddings, con la memoria activada: Ollama recibe el texto del perfil, el título y la descripción, que son lo necesario para los embeddings, y los procesa en local. El contacto de contratación no se envía, y las señales de confianza y el tamaño de empresa tampoco: solo sirven para la puntuación local. Si `OLLAMA_BASE_URL` apunta a otro host, el tratamiento deja de ser local y quien lo configura evalúa el encargo (RGPD 28.3) y las garantías de transferencia (RGPD 44–46) antes de usarlo con datos reales.
 
+Proporcionalidad de Telegram, solo si está activo: el mensaje resume la shortlist con los campos que la persona ya ve en el notebook, sin descripción ni contacto de contratación; la activación es opt-in (RGPD 25). Quien configura el bot evalúa al operador de Telegram y las garantías aplicables a la transferencia internacional que pueda implicar el servicio (RGPD 44–46), antes de usar credenciales reales.
+
 ## 3. Riesgos para los derechos de los interesados
 
 | Riesgo | Probabilidad | Gravedad | Ítem y artículo |
@@ -60,6 +69,7 @@ Proporcionalidad de los embeddings, con la memoria activada: Ollama recibe el te
 | Conservar descripciones de ofertas en Qdrant y en el historial de Mem0 más de 30 días | media | baja | DP-01, RGPD 5.1.e |
 | Enviar telemetría de Mem0 a un destinatario no declarado | baja | media | DP-10, RGPD 28.3 |
 | Revelar cuándo la persona actuó sobre una oferta: `marked_at` guarda la fecha de `rechazado` y `aplicado`, que sí son acciones de la persona; la de `visto` la escribe la shortlist al evaluar la oferta | media | baja | DP-01, RGPD 5 |
+| Activar Telegram y enviar el resumen de la shortlist sin evaluar al operador ni las garantías de transferencia | baja | media | DP-10, RGPD 28, RGPD 44–46 |
 
 La puntuación valora ofertas contra el perfil; no valora personas, así que DP-08 no aplica.
 
@@ -77,8 +87,9 @@ Los interesados son la persona que configura y usa el proyecto y los reclutadore
 | Historial y vectores fuera de control | Solo con memoria: Qdrant en `127.0.0.1:6334` con datos en `data/mem0-qdrant`; historial en `data/mem0_history.db`; configuración de Mem0 en `data/mem0` por `MEM0_DIR`; `data/` ignorada por git | implementado en semantic_memory.py y .mem0/docker-compose.yml |
 | Datos de terceros del equipo de contratación | Del detalle solo se extraen descripción, contacto, señales y tamaño (`extract_offer_detail`), sin imágenes ni otras secciones; `hiring_contact` vive solo en memoria, sin persistencia, y no entra en la memoria, el estado, los errores ni el log; fixtures de tests con datos ficticios; aviso publicado en el README (RGPD 14.5.b) | implementado en offer_detail.py y linkedin_jobs.py; documentado en el README y en la sección 2 |
 | Fecha de marcado que revela el comportamiento de la persona | El registro guarda solo el estado y la fecha en UTC, sin campos adicionales. La fecha de `visto` la escribe la shortlist al evaluar la oferta, y la de `rechazado` y `aplicado` la escribe el adaptador al llamar a los atajos. Todas siguen el plazo del estado, se borran a mano con `data/offer-state.sqlite`, ninguna lectura del código las usa ni las envía fuera de la máquina, y `data/` está ignorada por git | implementado en offer_state.py; borrado manual |
+| Resumen de shortlist en Telegram | Opt-in con dos variables; solo campos de `ScoredOffer` en el mensaje; HTTPS; sin historial en disco; fallo de envío en log sin secretos; la shortlist se devuelve igual; documentado en README y en este documento; evaluación del operador a cargo de quien activa el bot | implementado en `infrastructure/notifications/`; documentado |
 
-El autor original asignó la revisión de las medidas a la persona responsable. Los reclutadores son terceros interesados con un impacto mínimo según la sección 3.
+El autor original asignó la revisión de las medidas a la persona responsable. Quien activa Telegram tiene pendiente revisar este flujo y las garantías del servicio. Los reclutadores son terceros interesados con un impacto mínimo según la sección 3.
 
 ## Registro local de trazas
 
@@ -90,7 +101,7 @@ El autor original asignó la revisión de las medidas a la persona responsable. 
 
 ## Revisión
 
-Quien usa la herramienta tiene pendiente revisar esta evaluación, que debe repetirse antes de cambiar el proveedor de embeddings o apuntarlo a un host ajeno, añadir un modelo que puntúe ofertas, persistir `hiring_contact` o añadir cualquier otro tratamiento de datos personales.
+Quien usa la herramienta tiene pendiente revisar esta evaluación, que debe repetirse antes de cambiar el proveedor de embeddings o apuntarlo a un host ajeno, activar o ampliar el envío a Telegram u otro canal externo, añadir un modelo que puntúe ofertas, persistir `hiring_contact` o añadir cualquier otro tratamiento de datos personales.
 
 Documento orientativo: no certifica cumplimiento ni es asesoramiento jurídico.
 
@@ -103,5 +114,6 @@ Documento orientativo: no certifica cumplimiento ni es asesoramiento jurídico.
 - **2026-12-03:** revalidación al añadir los estados `rechazado` y `aplicado` con su fecha de marcado. El plazo no cambia con los estados nuevos.
 - **2026-12-04:** revalidación al cambiar la recolección. La búsqueda escribe la consulta y la ubicación en LinkedIn y hace clic en los filtros, en lugar de construir URLs. Los datos que salen de la máquina, su destino y las medidas no cambian; la base jurídica, los plazos y la conclusión no cambian. Pendiente de revisión por la persona responsable.
 - **2026-12-09:** revalidación al sustituir la API de OpenCode por embeddings locales de Ollama. Los embeddings dejan de salir de la máquina: se retiran el encargado, los subencargados y la verificación del contrato de encargo, y queda como riesgo que `OLLAMA_BASE_URL` apunte a un host ajeno. Conservación y metadatos locales sin cambios.
+- **2026-12-09:** actualización descriptiva al añadir notificación opcional en Telegram tras la shortlist. Se documentan finalidad, minimización de campos, HTTPS, ausencia de historial en disco y evaluación del operador por quien activa el bot. La base jurídica del envío sigue la del proyecto; quien usa el fork debe revisarla junto con el resto de la DPIA.
 
-Fuentes: `docs/CONSTITUTION.md`, sección «Datos personales»; `README.md`; `.env.example`; `.gitignore`; `.langfuse/docker-compose.yml`; `.mem0/docker-compose.yml`; `src/job_helper/domain/deduplication.py`, `src/job_helper/domain/offer_detail.py`, `src/job_helper/domain/search_url.py`, `src/job_helper/domain/risk_signal.py`, `src/job_helper/application/run_brake.py`, `src/job_helper/application/build_daily_shortlist.py`, `src/job_helper/application/offer_state_store.py`, `src/job_helper/infrastructure/storage/run_block.py`, `src/job_helper/infrastructure/storage/run_log.py`, `src/job_helper/infrastructure/storage/no_follow.py`, `src/job_helper/domain/job_card.py`, `src/job_helper/application/purge_old_offers.py`, `src/job_helper/infrastructure/browser/linkedin_jobs.py`, `src/job_helper/infrastructure/browser/open_chrome.py`, `src/job_helper/infrastructure/ai/semantic_memory.py`, `src/job_helper/infrastructure/ai/offer_state.py`, `src/job_helper/bootstrap/daily_shortlist.py`, `src/job_helper/bootstrap/list_daily_shortlist.py`; entrevista (2026-12-01); consultas legales respondidas (2026-12-02 y 2026-12-03).
+Fuentes: `docs/CONSTITUTION.md`, sección «Datos personales»; `README.md`; `.env.example`; `.gitignore`; `.langfuse/docker-compose.yml`; `.mem0/docker-compose.yml`; `src/job_helper/domain/deduplication.py`, `src/job_helper/domain/offer_detail.py`, `src/job_helper/domain/search_url.py`, `src/job_helper/domain/risk_signal.py`, `src/job_helper/application/run_brake.py`, `src/job_helper/application/build_daily_shortlist.py`, `src/job_helper/application/offer_state_store.py`, `src/job_helper/application/shortlist_notifier.py`, `src/job_helper/infrastructure/storage/run_block.py`, `src/job_helper/infrastructure/storage/run_log.py`, `src/job_helper/infrastructure/storage/no_follow.py`, `src/job_helper/domain/job_card.py`, `src/job_helper/application/purge_old_offers.py`, `src/job_helper/infrastructure/browser/linkedin_jobs.py`, `src/job_helper/infrastructure/browser/open_chrome.py`, `src/job_helper/infrastructure/ai/semantic_memory.py`, `src/job_helper/infrastructure/ai/offer_state.py`, `src/job_helper/infrastructure/notifications/telegram_notifier.py`, `telegram_settings.py`, `src/job_helper/bootstrap/daily_shortlist.py`, `src/job_helper/bootstrap/list_daily_shortlist.py`; entrevista (2026-12-01); consultas legales respondidas (2026-12-02 y 2026-12-03).

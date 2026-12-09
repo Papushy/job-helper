@@ -11,7 +11,7 @@ job-helper es un paquete Python (`src/job_helper/`) gestionado con uv. Tiene un 
 | Presentación | `notebooks/` | Celdas delgadas: validan la entrada, llaman a un caso de uso a través de `job_helper.bootstrap` y muestran el resultado o un mensaje sin detalles internos. No importan dominio ni infraestructura. |
 | Aplicación | `src/job_helper/application/` | Casos de uso, un caso por archivo, y puertos, un puerto por archivo. |
 | Dominio | `src/job_helper/domain/` | Modelos y reglas puras. No hacen entrada ni salida. |
-| Infraestructura | `src/job_helper/infrastructure/` | Adaptadores de cada tecnología, en tres subpaquetes: `browser/` (Playwright), `ai/` (LangChain, LangGraph, Mem0 con Ollama local como embedder) y `storage/` (PyYAML y ficheros en `data/`). |
+| Infraestructura | `src/job_helper/infrastructure/` | Adaptadores de cada tecnología, en cuatro subpaquetes: `browser/` (Playwright), `ai/` (LangChain, LangGraph, Mem0 con Ollama local como embedder), `storage/` (PyYAML y ficheros en `data/`) y `notifications/` (aviso opcional de la shortlist por HTTPS, hoy Telegram con la biblioteca estándar). |
 | Shared | `src/job_helper/shared/` | Catálogo y fábrica de errores de dominio en `errors.py`. La raíz del proyecto, `PROJECT_ROOT`, en `project_paths.py`. No importa las otras capas. |
 | Composición | `src/job_helper/bootstrap/` | Único sitio donde se crean las dependencias concretas. Recibe la configuración por parámetro y no lee `.env` ni el entorno. |
 | Pruebas | `tests/` | Espejan las capas: `tests/domain/`, `tests/application/`, `tests/infrastructure/` y `tests/shared/`, más las pruebas de paquete, bootstrap y fronteras en la raíz de `tests/`. No usan red ni servicios reales. |
@@ -51,7 +51,7 @@ def build_daily_shortlist(*, profile: ProfileSource, offers: OfferSource, ...):
 - Configuración: `root_package = "job_helper"` e `include_external_packages = true`.
 - Contratos en `pyproject.toml`:
   1. «Capas de job_helper» (`layers`): `infrastructure`, `application`, `domain` y `shared`, de más alta a más baja.
-  2. «Independencia de adaptadores de infraestructura» (`independence`): `browser`, `ai` y `storage` no se importan entre sí.
+  2. «Independencia de adaptadores de infraestructura» (`independence`): `browser`, `ai`, `storage` y `notifications` no se importan entre sí.
   3. «Sin LangChain ni LangGraph fuera de ai» (`forbidden`): `domain`, `application`, `browser`, `storage` y `shared`.
   4. «Sin Playwright fuera de browser» (`forbidden`): `domain`, `application`, `ai`, `storage` y `shared`.
   5. «Sin PyYAML fuera de storage» (`forbidden`): `domain`, `application`, `browser`, `ai` y `shared`.
@@ -79,4 +79,5 @@ def build_daily_shortlist(*, profile: ProfileSource, offers: OfferSource, ...):
 - Las rutas por defecto del navegador, el perfil `.job-helper/chrome-profile` y el fichero `data/chrome-port`, cuelgan de `PROJECT_ROOT` (`shared/project_paths.py`), calculada desde la ubicación del fichero, y no del directorio de trabajo. `open_chrome` y `chrome_session` usan las mismas rutas.
 - `build_daily_shortlist_service` recibe la página ya abierta. `list_daily_shortlist` la obtiene de `chrome_session`.
 - La composición usa la memoria de Mem0 solo con `OLLAMA_BASE_URL`; sin ella, `memory_settings` es `None` y usa `DisabledSemanticMemory`, que no guarda nada. Si Mem0 no se puede construir, degrada también a `DisabledSemanticMemory` con un aviso.
-- Ambas entradas importan `infrastructure/ai`, `infrastructure/storage` y `infrastructure/browser/linkedin_jobs`.
+- El puerto `ShortlistNotifier` vive en `application/shortlist_notifier.py`. Las implementaciones están en `infrastructure/notifications/`: `DisabledShortlistNotifier` si faltan credenciales de Telegram, y `TelegramShortlistNotifier` con lectura de entorno en `telegram_settings.py`. La composición elige el adaptador en `list_daily_shortlist` y llama a `notify` tras una shortlist exitosa; los errores de configuración incompleta se validan antes de conectar con Chrome.
+- `list_daily_shortlist` importa `infrastructure/ai`, `infrastructure/storage`, `infrastructure/notifications` y `infrastructure/browser/linkedin_jobs`. `build_daily_shortlist_service` no notifica por Telegram: quien usa scripts puede componer el puerto aparte si lo necesita.
