@@ -8,11 +8,13 @@ referenciar secciones reconocidas en el CV canónico (`#` y `##`).
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Final
 
 from job_helper.domain.model import DomainModel
 from job_helper.domain.text_match import normalize
 from job_helper.shared.errors import fail
+from job_helper.shared.project_paths import PROJECT_ROOT
 
 _APPLICATIONS_DIR: Final = "data/applications"
 
@@ -66,6 +68,37 @@ def artifact_relative_paths(linkedin_id: str) -> tuple[str, ...]:
         f"{base}/{COVER_LETTER_ES_NAME}",
         f"{base}/{COVER_LETTER_EN_NAME}",
         f"{base}/{HONESTY_CHECKLIST_NAME}",
+    )
+
+
+_ARTIFACT_FILENAMES: Final = (
+    ADAPTED_CV_ES_NAME,
+    ADAPTED_CV_EN_NAME,
+    COVER_LETTER_ES_NAME,
+    COVER_LETTER_EN_NAME,
+    HONESTY_CHECKLIST_NAME,
+)
+
+
+def _path_for_display(path: Path, *, project_root: Path) -> str:
+    resolved = path.expanduser().resolve()
+    try:
+        return resolved.relative_to(project_root.resolve()).as_posix()
+    except ValueError:
+        return resolved.as_posix()
+
+
+def artifact_file_paths(
+    data_dir: str | Path,
+    linkedin_id: str,
+    *,
+    project_root: Path = PROJECT_ROOT,
+) -> tuple[str, ...]:
+    """Rutas de los cinco Markdown tal como conviene mostrarlas tras escribir."""
+    offer_dir = Path(data_dir).expanduser().resolve() / "applications" / linkedin_id
+    return tuple(
+        _path_for_display(offer_dir / name, project_root=project_root)
+        for name in _ARTIFACT_FILENAMES
     )
 
 

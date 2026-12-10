@@ -13,7 +13,7 @@ from job_helper.domain.application_artifacts import (
     HONESTY_CHECKLIST_NAME,
     GeneratedApplicationBundle,
     HonestyChecklist,
-    artifact_relative_paths,
+    artifact_file_paths,
 )
 from job_helper.infrastructure.storage.no_follow import open_no_follow
 
@@ -35,7 +35,7 @@ class FileApplicationArtifactStore:
             offer_dir / HONESTY_CHECKLIST_NAME,
             _render_honesty_checklist(bundle.honesty_checklist),
         )
-        return artifact_relative_paths(bundle.linkedin_id)
+        return artifact_file_paths(self._data_dir, bundle.linkedin_id)
 
 
 def _render_honesty_checklist(checklist: HonestyChecklist) -> str:

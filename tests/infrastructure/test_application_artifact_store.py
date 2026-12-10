@@ -13,7 +13,7 @@ from job_helper.domain.application_artifacts import (
     GeneratedApplicationBundle,
     HonestyChecklist,
     HonestyHighlight,
-    artifact_relative_paths,
+    artifact_file_paths,
 )
 from job_helper.infrastructure.storage.application_artifacts import (
     FileApplicationArtifactStore,
@@ -46,7 +46,7 @@ def test_write_creates_five_markdown_files(tmp_path: Path) -> None:
 
     paths = store.write(_bundle())
 
-    assert paths == artifact_relative_paths(_LINKEDIN_ID)
+    assert paths == artifact_file_paths(data_dir, _LINKEDIN_ID)
     offer_dir = data_dir / "applications" / _LINKEDIN_ID
     assert (
         (offer_dir / ADAPTED_CV_ES_NAME)
@@ -74,3 +74,13 @@ def test_write_overwrites_existing_artifacts(tmp_path: Path) -> None:
         encoding="utf-8"
     )
     assert "CV actualizado." in text
+
+
+def test_write_returns_paths_under_custom_data_dir(tmp_path: Path) -> None:
+    data_dir = tmp_path / "custom-root"
+    store = FileApplicationArtifactStore(data_dir)
+
+    paths = store.write(_bundle())
+
+    assert paths == artifact_file_paths(data_dir, _LINKEDIN_ID)
+    assert all("custom-root/applications" in path for path in paths)
