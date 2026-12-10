@@ -441,11 +441,10 @@ def test_risk_during_refetch_skips_artifacts() -> None:
         artifacts=artifacts,
         new_brake=lambda: FakeBrake(),
     )
-    result = execute(GenerateApplicationDocumentsCommand(selections=("1",)))
+    with pytest.raises(RiskDetectedError):
+        execute(GenerateApplicationDocumentsCommand(selections=("1",)))
 
-    assert result.has_failures
     assert artifacts.written == []
-    assert isinstance(result.failures[0].error, RiskDetectedError)
 
 
 @dataclass

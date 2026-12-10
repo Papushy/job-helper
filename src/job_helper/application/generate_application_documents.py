@@ -86,7 +86,6 @@ def build_generate_application_documents(
         brake.start(limits=limits)
         successes: list[OfferGenerationSuccess] = []
         failures: list[OfferGenerationFailure] = []
-        brake_closed_by_risk = False
 
         for offer in selected:
             try:
@@ -100,16 +99,8 @@ def build_generate_application_documents(
                         artifact_paths=paths,
                     )
                 )
-            except RiskDetectedError as error:
-                failures.append(
-                    OfferGenerationFailure(
-                        linkedin_id=offer.linkedin_id,
-                        selection=offer.linkedin_id,
-                        error=error,
-                    )
-                )
-                brake_closed_by_risk = True
-                break
+            except RiskDetectedError:
+                raise
             except DomainError as error:
                 failures.append(
                     OfferGenerationFailure(
@@ -127,8 +118,7 @@ def build_generate_application_documents(
                     )
                 )
 
-        if not brake_closed_by_risk:
-            brake.finish(result="completed")
+        brake.finish(result="completed")
 
         return GenerateApplicationDocumentsResult(
             successes=tuple(successes),

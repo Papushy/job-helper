@@ -67,10 +67,12 @@ _GENERIC_MESSAGE = (
     "Revisa la configuración local y vuelve a intentarlo."
 )
 
-_RISK_RECOVERY_TEXT = (
-    " Resuélvelo en la ventana de Chrome que sigue abierta, cierra Chrome, "
-    "borra data/run-block y vuelve a ejecutar el comando."
-)
+def _risk_recovery_text(data_dir: Path) -> str:
+    block = data_dir.expanduser().resolve() / "run-block"
+    return (
+        " Resuélvelo en la ventana de Chrome que sigue abierta, cierra Chrome, "
+        f"borra {block} y vuelve a ejecutar el comando."
+    )
 
 _KNOWN_ERRORS: tuple[type[Exception], ...] = (
     DomainError,
@@ -183,7 +185,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             skip_overwrite_prompt=args.yes,
         )
     except RiskDetectedError as error:
-        print(str(error) + _RISK_RECOVERY_TEXT, file=sys.stderr)
+        print(str(error) + _risk_recovery_text(args.data_dir), file=sys.stderr)
         return 1
     except GenerateApplicationDocumentsError as error:
         print(error.message, file=sys.stderr)
