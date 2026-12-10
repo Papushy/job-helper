@@ -29,3 +29,6 @@ executables:
     venturars/delivery-workflow/cycle-guard-claude:
       hooks:
         .apm/hooks/cycle-guard.json: sha256:9f6b1723ca17431724523c6d722842ed0bf83c177d971f2e9bfda3491b2e3596
+    venturars/delivery-workflow/cycle-guard-cursor:
+      hooks:
+        .apm/hooks/cycle-guard.json: sha256:655f25c5d006e71982d784791f2b7944ac280d577e3e84addea185debebb4cce
