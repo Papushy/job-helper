@@ -67,12 +67,14 @@ _GENERIC_MESSAGE = (
     "Revisa la configuración local y vuelve a intentarlo."
 )
 
+
 def _risk_recovery_text(data_dir: Path) -> str:
     block = data_dir.expanduser().resolve() / "run-block"
     return (
         " Resuélvelo en la ventana de Chrome que sigue abierta, cierra Chrome, "
         f"borra {block} y vuelve a ejecutar el comando."
     )
+
 
 _KNOWN_ERRORS: tuple[type[Exception], ...] = (
     DomainError,
