@@ -293,6 +293,19 @@ El detalle de una oferta de LinkedIn puede nombrar a las personas de su equipo d
 
 Si una versión futura persiste `hiring_contact`, esta exención decaerá y el aviso deberá reevaluarse antes de ese cambio.
 
+## Documentación
+
+| Documento | Para qué |
+| --- | --- |
+| [docs/CONSTITUTION.md](docs/CONSTITUTION.md) | Objetivo, alcance, principios y datos personales. |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Capas, módulos y fronteras. |
+| [docs/security.md](docs/security.md) | Modelo de amenazas orientativo. |
+| [docs/dpia.md](docs/dpia.md) | Evaluación de impacto (RGPD). |
+| [docs/ai-act.md](docs/ai-act.md) | Clasificación orientativa del AI Act. |
+| [docs/system-card.md](docs/system-card.md) | Ficha del sistema. |
+| [AGENTS.md](AGENTS.md) | Cómo trabajan los agentes en este repo. |
+| [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) | Issues, ramas, commits y pull requests. |
+
 ## Mantenimiento, origen y licencia
 
-Este fork lo mantiene `Papushy`. El proyecto original es de xFNighTMaRe y está en <https://github.com/venturars/job-helper>. Se distribuye bajo la licencia GPLv3 (ver `LICENSE`).
+Este fork lo mantiene `Papushy`. El proyecto original es de xFNighTMaRe y está en <https://github.com/venturars/job-helper>. Se distribuye bajo la licencia GPLv3 (ver `LICENSE`). Conserva [NOTICE](NOTICE) si reutilizas el código.
