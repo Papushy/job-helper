@@ -10,7 +10,7 @@ Antes de tocar nada, lee:
 
 1. [AGENTS.md](../AGENTS.md): reglas para agentes; mandan sobre este documento si hay conflicto.
 2. [docs/CONSTITUTION.md](CONSTITUTION.md): objetivo, alcance, principios y datos personales.
-3. [README.md](../README.md): requisitos, comandos y uso local.
+3. [README.md](../README.md): arranque y mapa de documentación; [USAGE.md](USAGE.md) y [COMMANDS.md](COMMANDS.md) para el día a día.
 
 ## Reglas que no se rompen
 
