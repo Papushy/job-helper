@@ -1381,6 +1381,21 @@ def test_no_personal_data_persisted_no_secrets_no_query_in_log() -> None:
 # inyectado; sin red ni LinkedIn real, RNF-03).
 
 
+def test_refetch_description_extracts_visible_text() -> None:
+    card = _card(
+        "4100000001", title="Ingeniero/a de datos", company="Fábrica Ficticia S.L."
+    )
+    page = PageDouble(
+        url=_SEARCH_URL,
+        contents={card.url: _fixture("linkedin_job_detail.html")},
+    )
+    description = _search(page, sleeper=FakeSleeper()).refetch_description(
+        url=card.url, brake=BrakeDouble()
+    )
+
+    assert description == _DETAIL_DESCRIPTION
+
+
 def test_open_offer_enriches_card_from_detail_fixture() -> None:
     card = _card(
         "4100000001", title="Ingeniero/a de datos", company="Fábrica Ficticia S.L."

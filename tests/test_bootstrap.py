@@ -12,6 +12,7 @@ se corta con un socket que falla y los directorios son `tmp_path`. El doble de
 from __future__ import annotations
 
 import ast
+import importlib
 import socket
 from pathlib import Path
 from typing import Any
@@ -24,10 +25,11 @@ from job_helper.application.purge_old_offers import PurgeOldOffersCommand
 from job_helper.bootstrap import build_daily_shortlist_service
 from job_helper.bootstrap import daily_shortlist as bootstrap_module
 from job_helper.bootstrap import purge_old_offers as purge_module
+from job_helper.domain.fit_score import FitScore
 from job_helper.domain.job_offer import JobOffer
 from job_helper.domain.modality import Modality
 from job_helper.domain.offer_state import OfferState
-from job_helper.domain.shortlist import Shortlist
+from job_helper.domain.shortlist import ScoredOffer, Shortlist
 from job_helper.infrastructure.ai.offer_state import SqliteOfferStateStore
 from job_helper.infrastructure.ai.semantic_memory import (
     MEM0_HISTORY_FILE,
@@ -38,6 +40,9 @@ from job_helper.infrastructure.ai.semantic_memory import (
     SemanticMemoryError,
 )
 from job_helper.infrastructure.storage.profile import ProfileLoadError
+from job_helper.infrastructure.storage.shortlist_snapshot import (
+    JsonShortlistSnapshotStore,
+)
 
 FAKE_BASE_URL = "http://127.0.0.1:11434"
 OTHER_BASE_URL = "http://otro.test:11434"
@@ -593,3 +598,59 @@ def test_borrado_no_degrada_si_la_memoria_falla(
     assert PROFILE_TEXT not in message
     assert FAKE_BASE_URL not in message
     assert caught.value.__cause__ is None
+
+
+# --- Instantánea de shortlist sin artefactos de candidatura ---
+
+list_daily_module = importlib.import_module("job_helper.bootstrap.list_daily_shortlist")
+
+
+def _scored_offer_for_snapshot(linkedin_id: str) -> ScoredOffer:
+    total = 90
+    fit = FitScore(
+        stack_fit=total,
+        seniority=total,
+        modality_and_location=total,
+        salary=total,
+        company_trust=total,
+        company_size=total,
+        total=total,
+    )
+    return ScoredOffer(
+        linkedin_id=linkedin_id,
+        title="Oferta ficticia",
+        company="Empresa Ficticia S.L.",
+        modality=Modality.REMOTE,
+        url=f"https://www.linkedin.com/jobs/view/{linkedin_id}",
+        location="Madrid",
+        company_trust_signals=(),
+        company_size=None,
+        fit=fit,
+    )
+
+
+def test_list_daily_shortlist_persists_snapshot(tmp_path: Path) -> None:
+    """RF-01: la composición de shortlist persiste `data/last-shortlist.json`."""
+    data_dir = tmp_path / "data"
+    shortlist = Shortlist(offers=(_scored_offer_for_snapshot("9001"),))
+
+    list_daily_module._persist_shortlist_snapshot(
+        shortlist=shortlist, data_dir=data_dir
+    )
+
+    loaded = JsonShortlistSnapshotStore(data_dir / "last-shortlist.json").load()
+    assert loaded.offers[0].linkedin_id == "9001"
+    assert loaded.offers[0].fit_total == 90
+
+
+def test_daily_shortlist_service_no_application_artifacts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    no_network: None,
+) -> None:
+    """Escenario 5: `build_daily_shortlist_service` no crea Markdown de candidatura."""
+    _prepare_daily_run(tmp_path, monkeypatch)
+    _run_daily(tmp_path)
+
+    data_dir = tmp_path / "data"
+    assert not (data_dir / "applications").exists()

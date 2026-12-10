@@ -2,7 +2,7 @@
 
 Reglamento (UE) 2016/679, art. 35. Fecha: 2026-12-01 · Revisión del análisis: 2026-12-03 · Actualización descriptiva: 2026-12-09.
 
-> Este análisis es del autor original del proyecto. Quien usa este fork no lo ha revisado: la base jurídica, las consultas legales, los plazos, las revisiones de riesgo y la aceptación del riesgo residual no son decisiones suyas. La actualización del 2026-12-09 describe la notificación opcional en Telegram y no revalida las conclusiones del autor ni sustituye la revisión de quien usa la herramienta.
+> Este análisis es del autor original del proyecto. Quien usa este fork no lo ha revisado: la base jurídica, las consultas legales, los plazos, las revisiones de riesgo y la aceptación del riesgo residual no son decisiones suyas. Las actualizaciones del 2026-12-09 describen la notificación opcional en Telegram y la generación opcional de borradores de candidatura con Ollama chat; no revalidan las conclusiones del autor ni sustituyen la revisión de quien usa la herramienta.
 
 ## Datos del proyecto
 
@@ -30,6 +30,14 @@ Notificación opcional en Telegram, con `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID
 - **Transferencia:** tras una shortlist exitosa, un POST HTTPS a `api.telegram.org` envía un texto con, por cada oferta listada, título, empresa, modalidad, ubicación si existe, puntuación total de encaje y URL; si la lista queda vacía, un aviso breve. No se envían `hiring_contact`, la descripción completa ni el texto del perfil. No se persiste el mensaje en disco.
 - **Sin variables:** no hay llamada a Telegram y el flujo local no cambia.
 
+Generación opcional de documentos de candidatura (`python -m job_helper.bootstrap.generate_application_documents`), distinta de la shortlist y de la memoria de embeddings:
+
+- **Finalidad:** redactar borradores de CV adaptado y cartas en español e inglés, más un checklist de honestidad, para ofertas de la última instantánea de shortlist (`data/last-shortlist.json`), con revisión humana antes de usarlos. No envía candidaturas ni genera PDF.
+- **Activación:** exige `OLLAMA_BASE_URL` y `OLLAMA_CHAT_MODEL` en el entorno (ver `.env.example`); puede coexistir con la memoria semántica u operar sin embeddings.
+- **Flujo:** por cada oferta seleccionada (posiciones 1–5 o ID de LinkedIn en la instantánea), el código vuelve a leer el detalle en LinkedIn con el freno, toma la descripción visible y llama a Ollama chat con el CV canónico completo (`cv.md`), la descripción y metadatos de la oferta (título, empresa, total de encaje). El contacto de contratación no se envía al modelo.
+- **Persistencia:** cinco ficheros Markdown por oferta en `data/applications/<linkedin_id>/` (CV adaptado y cartas en ES/EN más `honesty-checklist.md`), hasta borrado manual. La descripción del refetch solo va a Ollama chat en memoria; no se guarda como fichero aparte. La instantánea `data/last-shortlist.json` guarda `generated_at` y, por oferta, ID de LinkedIn, título, empresa, URL y total de encaje.
+- **Encargados:** ninguno mientras Ollama corre en local sin transferencia a terceros. Un host remoto en `OLLAMA_BASE_URL` sería un encargado que la persona responsable debe evaluar (RGPD 28), igual que para embeddings.
+
 Plazos de conservación:
 
 - Con memoria, el texto original de cada oferta evaluada, en Qdrant y en el historial de Mem0, lleva `saved_at` (fecha de guardado en UTC, metadato local para aplicar el bloqueo y la supresión). El código aplica un bloqueo a los 30 días, solo a efectos de conservación, y la supresión 5 años después del bloqueo, con la función de borrado manual del README. El autor original tomó los 5 años como criterio general de prescripción de acciones personales (CL-01). Los dos plazos están pendientes de decisión de quien usa la herramienta. No hay borrado automático.
@@ -41,6 +49,8 @@ Plazos de conservación:
 - `profile.md` y `criteria.yaml` se conservan en la máquina de la persona hasta que los edita o borra a mano, sin borrado automático.
 - El log de ejecuciones (`data/runs.jsonl`), el fichero de bloqueo (`data/run-block`) y el estado con su fecha de marcado (`data/offer-state.sqlite`) se conservan en `data/`, ignorado por git, hasta que la persona los borra a mano.
 - Las trazas de Langfuse, si se activa (es opcional), se conservan 30 días.
+- Los borradores bajo `data/applications/` y la instantánea `data/last-shortlist.json` se conservan en `data/` hasta que la persona los borra a mano; no hay borrado automático.
+- `cv.md` se conserva en la raíz del proyecto, ignorado por git, hasta que la persona lo edita o borra.
 
 ## 2. Necesidad y proporcionalidad
 
@@ -56,6 +66,8 @@ Proporcionalidad de los embeddings, con la memoria activada: Ollama recibe el te
 
 Proporcionalidad de Telegram, solo si está activo: el mensaje resume la shortlist con los campos que la persona ya ve en el notebook, sin descripción ni contacto de contratación; la activación es opt-in (RGPD 25). Quien configura el bot evalúa al operador de Telegram y las garantías aplicables a la transferencia internacional que pueda implicar el servicio (RGPD 44–46), antes de usar credenciales reales.
 
+Proporcionalidad de la redacción asistida, solo si se ejecuta el CLI de candidatura: Ollama recibe el CV canónico, la descripción actual de la oferta y metadatos necesarios para adaptar el texto; no recibe el contacto de contratación ni envía candidaturas. Los borradores exigen revisión humana y un checklist enlazado a secciones del CV. Si `OLLAMA_BASE_URL` apunta a otro host, quien lo configura evalúa el encargo (RGPD 28.3) y las garantías de transferencia (RGPD 44–46) antes de usar datos reales.
+
 ## 3. Riesgos para los derechos de los interesados
 
 | Riesgo | Probabilidad | Gravedad | Ítem y artículo |
@@ -70,6 +82,8 @@ Proporcionalidad de Telegram, solo si está activo: el mensaje resume la shortli
 | Enviar telemetría de Mem0 a un destinatario no declarado | baja | media | DP-10, RGPD 28.3 |
 | Revelar cuándo la persona actuó sobre una oferta: `marked_at` guarda la fecha de `rechazado` y `aplicado`, que sí son acciones de la persona; la de `visto` la escribe la shortlist al evaluar la oferta | media | baja | DP-01, RGPD 5 |
 | Activar Telegram y enviar el resumen de la shortlist sin evaluar al operador ni las garantías de transferencia | baja | media | DP-10, RGPD 28, RGPD 44–46 |
+| Configurar `OLLAMA_BASE_URL` remoto para redacción de candidatura sin evaluar encargo ni transferencia | baja | media | DP-10, RGPD 28, RGPD 44–46 |
+| Textos de candidatura incorrectos o inflados por el modelo de chat | media | media | DP-14, RGPD 35 |
 
 La puntuación valora ofertas contra el perfil; no valora personas, así que DP-08 no aplica.
 
@@ -88,6 +102,7 @@ Los interesados son la persona que configura y usa el proyecto y los reclutadore
 | Datos de terceros del equipo de contratación | Del detalle solo se extraen descripción, contacto, señales y tamaño (`extract_offer_detail`), sin imágenes ni otras secciones; `hiring_contact` vive solo en memoria, sin persistencia, y no entra en la memoria, el estado, los errores ni el log; fixtures de tests con datos ficticios; aviso publicado en el README (RGPD 14.5.b) | implementado en offer_detail.py y linkedin_jobs.py; documentado en el README y en la sección 2 |
 | Fecha de marcado que revela el comportamiento de la persona | El registro guarda solo el estado y la fecha en UTC, sin campos adicionales. La fecha de `visto` la escribe la shortlist al evaluar la oferta, y la de `rechazado` y `aplicado` la escribe el adaptador al llamar a los atajos. Todas siguen el plazo del estado, se borran a mano con `data/offer-state.sqlite`, ninguna lectura del código las usa ni las envía fuera de la máquina, y `data/` está ignorada por git | implementado en offer_state.py; borrado manual |
 | Resumen de shortlist en Telegram | Opt-in con dos variables; solo campos de `ScoredOffer` en el mensaje; HTTPS; sin historial en disco; fallo de envío en log sin secretos; la shortlist se devuelve igual; documentado en README y en este documento; evaluación del operador a cargo de quien activa el bot | implementado en `infrastructure/notifications/`; documentado |
+| Redacción asistida de candidatura | CLI aparte; `hiring_contact` fuera del prompt y de los artefactos; reglas de honestidad y checklist validado contra secciones del CV; revisión humana; borrado manual en `data/applications/`; Ollama local por defecto; documentado en README, `docs/security.md` y este documento | implementado en `generate_application_documents`, `ollama_chat_generator.py` y `offer_detail_fetcher.py`; documentado |
 
 El autor original asignó la revisión de las medidas a la persona responsable. Quien activa Telegram tiene pendiente revisar este flujo y las garantías del servicio. Los reclutadores son terceros interesados con un impacto mínimo según la sección 3.
 
@@ -101,7 +116,7 @@ El autor original asignó la revisión de las medidas a la persona responsable. 
 
 ## Revisión
 
-Quien usa la herramienta tiene pendiente revisar esta evaluación, que debe repetirse antes de cambiar el proveedor de embeddings o apuntarlo a un host ajeno, activar o ampliar el envío a Telegram u otro canal externo, añadir un modelo que puntúe ofertas, persistir `hiring_contact` o añadir cualquier otro tratamiento de datos personales.
+Quien usa la herramienta tiene pendiente revisar esta evaluación, que debe repetirse antes de cambiar el proveedor de embeddings o apuntarlo a un host ajeno, usar Ollama chat de candidatura contra un host ajeno, activar o ampliar el envío a Telegram u otro canal externo, añadir un modelo que puntúe ofertas, persistir `hiring_contact`, automatizar el envío de candidaturas o añadir cualquier otro tratamiento de datos personales.
 
 Documento orientativo: no certifica cumplimiento ni es asesoramiento jurídico.
 
@@ -115,5 +130,6 @@ Documento orientativo: no certifica cumplimiento ni es asesoramiento jurídico.
 - **2026-12-04:** revalidación al cambiar la recolección. La búsqueda escribe la consulta y la ubicación en LinkedIn y hace clic en los filtros, en lugar de construir URLs. Los datos que salen de la máquina, su destino y las medidas no cambian; la base jurídica, los plazos y la conclusión no cambian. Pendiente de revisión por la persona responsable.
 - **2026-12-09:** revalidación al sustituir la API de OpenCode por embeddings locales de Ollama. Los embeddings dejan de salir de la máquina: se retiran el encargado, los subencargados y la verificación del contrato de encargo, y queda como riesgo que `OLLAMA_BASE_URL` apunte a un host ajeno. Conservación y metadatos locales sin cambios.
 - **2026-12-09:** actualización descriptiva al añadir notificación opcional en Telegram tras la shortlist. Se documentan finalidad, minimización de campos, HTTPS, ausencia de historial en disco y evaluación del operador por quien activa el bot. La base jurídica del envío sigue la del proyecto; quien usa el fork debe revisarla junto con el resto de la DPIA.
+- **2026-12-09:** actualización descriptiva al añadir generación opcional de borradores de candidatura con Ollama chat. Se documentan CV canónico, refetch con freno, campos enviados al modelo, artefactos en `data/applications/`, conservación manual y ausencia de envío de candidaturas. No revalida la DPIA del autor.
 
-Fuentes: `docs/CONSTITUTION.md`, sección «Datos personales»; `README.md`; `.env.example`; `.gitignore`; `.langfuse/docker-compose.yml`; `.mem0/docker-compose.yml`; `src/job_helper/domain/deduplication.py`, `src/job_helper/domain/offer_detail.py`, `src/job_helper/domain/search_url.py`, `src/job_helper/domain/risk_signal.py`, `src/job_helper/application/run_brake.py`, `src/job_helper/application/build_daily_shortlist.py`, `src/job_helper/application/offer_state_store.py`, `src/job_helper/application/shortlist_notifier.py`, `src/job_helper/infrastructure/storage/run_block.py`, `src/job_helper/infrastructure/storage/run_log.py`, `src/job_helper/infrastructure/storage/no_follow.py`, `src/job_helper/domain/job_card.py`, `src/job_helper/application/purge_old_offers.py`, `src/job_helper/infrastructure/browser/linkedin_jobs.py`, `src/job_helper/infrastructure/browser/open_chrome.py`, `src/job_helper/infrastructure/ai/semantic_memory.py`, `src/job_helper/infrastructure/ai/offer_state.py`, `src/job_helper/infrastructure/notifications/telegram_notifier.py`, `telegram_settings.py`, `src/job_helper/bootstrap/daily_shortlist.py`, `src/job_helper/bootstrap/list_daily_shortlist.py`; entrevista (2026-12-01); consultas legales respondidas (2026-12-02 y 2026-12-03).
+Fuentes: `docs/CONSTITUTION.md`, sección «Datos personales»; `README.md`; `.env.example`; `.gitignore`; `.langfuse/docker-compose.yml`; `.mem0/docker-compose.yml`; `src/job_helper/domain/deduplication.py`, `src/job_helper/domain/offer_detail.py`, `src/job_helper/domain/application_artifacts.py`, `src/job_helper/domain/generate_application.py`, `src/job_helper/domain/search_url.py`, `src/job_helper/domain/risk_signal.py`, `src/job_helper/application/run_brake.py`, `src/job_helper/application/build_daily_shortlist.py`, `src/job_helper/application/generate_application_documents.py`, `src/job_helper/application/offer_state_store.py`, `src/job_helper/application/shortlist_notifier.py`, `src/job_helper/infrastructure/storage/run_block.py`, `src/job_helper/infrastructure/storage/run_log.py`, `src/job_helper/infrastructure/storage/no_follow.py`, `src/job_helper/infrastructure/storage/shortlist_snapshot.py`, `src/job_helper/infrastructure/storage/application_artifacts.py`, `src/job_helper/infrastructure/storage/canonical_cv.py`, `src/job_helper/domain/job_card.py`, `src/job_helper/application/purge_old_offers.py`, `src/job_helper/infrastructure/browser/linkedin_jobs.py`, `src/job_helper/infrastructure/browser/offer_detail_fetcher.py`, `src/job_helper/infrastructure/browser/open_chrome.py`, `src/job_helper/infrastructure/ai/semantic_memory.py`, `src/job_helper/infrastructure/ai/ollama_chat_generator.py`, `src/job_helper/infrastructure/ai/chat_settings.py`, `src/job_helper/infrastructure/ai/offer_state.py`, `src/job_helper/infrastructure/notifications/telegram_notifier.py`, `telegram_settings.py`, `src/job_helper/bootstrap/daily_shortlist.py`, `src/job_helper/bootstrap/list_daily_shortlist.py`, `src/job_helper/bootstrap/generate_application_documents.py`; entrevista (2026-12-01); consultas legales respondidas (2026-12-02 y 2026-12-03).

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 
 from job_helper.application.browser_session import BrowserSessionError
@@ -22,6 +23,7 @@ from job_helper.application.build_daily_shortlist import BuildDailyShortlistComm
 from job_helper.application.run_brake import RiskDetectedError, RunBlockedError
 from job_helper.application.shortlist_notifier import ShortlistNotifier
 from job_helper.bootstrap.daily_shortlist import build_daily_shortlist_service
+from job_helper.domain.generate_application import shortlist_snapshot_from_shortlist
 from job_helper.domain.shortlist import Shortlist
 from job_helper.infrastructure.ai.semantic_memory import (
     MemorySettings,
@@ -40,6 +42,9 @@ from job_helper.infrastructure.notifications.telegram_settings import (
 )
 from job_helper.infrastructure.storage.criteria import CriteriaLoadError
 from job_helper.infrastructure.storage.profile import ProfileLoadError
+from job_helper.infrastructure.storage.shortlist_snapshot import (
+    JsonShortlistSnapshotStore,
+)
 from job_helper.shared.errors import DomainError
 
 _GENERIC_MESSAGE = (
@@ -117,6 +122,7 @@ def list_daily_shortlist(
                 data_dir=data_dir,
             )
             shortlist = future.result()
+        _persist_shortlist_snapshot(shortlist=shortlist, data_dir=data_dir)
         notifier.notify(shortlist)
         return shortlist
     except RiskDetectedError as error:
@@ -125,6 +131,16 @@ def list_daily_shortlist(
         raise DailyShortlistError(str(error)) from error
     except Exception as error:
         raise DailyShortlistError(_GENERIC_MESSAGE) from error
+
+
+def _persist_shortlist_snapshot(*, shortlist: Shortlist, data_dir: Path) -> None:
+    store = JsonShortlistSnapshotStore(data_dir / "last-shortlist.json")
+    store.save(
+        shortlist_snapshot_from_shortlist(
+            shortlist,
+            generated_at=datetime.now(timezone.utc),
+        )
+    )
 
 
 def _run_with_chrome(

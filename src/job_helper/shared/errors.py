@@ -48,6 +48,30 @@ REASONS: dict[str, ReasonSpec] = {
         kind=Kind.VALIDATION,
         message="La antigüedad de la publicación no es un valor válido.",
     ),
+    "shortlist_missing": ReasonSpec(
+        kind=Kind.NOT_FOUND,
+        message="No hay una instantánea guardada de la shortlist.",
+    ),
+    "shortlist_empty": ReasonSpec(
+        kind=Kind.NOT_FOUND,
+        message="La instantánea de la shortlist no tiene ofertas.",
+    ),
+    "selection_invalid": ReasonSpec(
+        kind=Kind.VALIDATION,
+        message="La selección de ofertas no es válida.",
+    ),
+    "canonical_cv_missing": ReasonSpec(
+        kind=Kind.NOT_FOUND,
+        message="No se encontró el CV canónico.",
+    ),
+    "canonical_cv_empty": ReasonSpec(
+        kind=Kind.VALIDATION,
+        message="El CV canónico está vacío.",
+    ),
+    "checklist_unknown_section": ReasonSpec(
+        kind=Kind.VALIDATION,
+        message="El checklist referencia una sección ausente del CV canónico.",
+    ),
 }
 
 
