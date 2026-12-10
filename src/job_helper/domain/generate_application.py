@@ -86,7 +86,14 @@ def resolve_offer_selections(
         if not token:
             fail("offer_selection", "selection_invalid")
 
-        if len(token) == 1 and token in "12345":
+        force_id = False
+        if token.lower().startswith("id:"):
+            force_id = True
+            token = token[3:].strip()
+            if not token:
+                fail("offer_selection", "selection_invalid")
+
+        if not force_id and len(token) == 1 and token in "12345":
             position = int(token)
             if position not in by_position:
                 fail("offer_selection", "selection_invalid")

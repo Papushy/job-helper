@@ -46,6 +46,19 @@ def test_validate_honesty_checklist_accepts_known_sections() -> None:
     validate_honesty_checklist(checklist, cv)
 
 
+def test_validate_honesty_checklist_normalizes_section_id() -> None:
+    cv = build_canonical_cv("# Experiencia\nPython\n")
+    checklist = HonestyChecklist(
+        highlights=(
+            HonestyHighlight(
+                job_point="Backend",
+                canonical_section_id="Experiencia",
+            ),
+        )
+    )
+    validate_honesty_checklist(checklist, cv)
+
+
 def test_validate_honesty_checklist_rejects_unknown_section() -> None:
     cv = build_canonical_cv("# Experiencia\nPython\n")
     checklist = HonestyChecklist(

@@ -154,6 +154,7 @@ def run_generate_application_documents(
     _validate_profile_and_criteria(
         profile_path=profile_path, criteria_path=criteria_path
     )
+    FileCanonicalCvSource(cv_path).load()
     with ThreadPoolExecutor(max_workers=1) as pool:
         future = pool.submit(
             _run_with_chrome,
@@ -213,7 +214,10 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         action="append",
         default=[],
         metavar="SEL",
-        help="Posición 1-5 o linkedin_id; repite o separa por comas",
+        help=(
+            "Posición 1-5 o linkedin_id; usa id:<linkedin_id> si el ID es un solo "
+            "dígito; repite o separa por comas"
+        ),
     )
     parser.add_argument(
         "--cv",

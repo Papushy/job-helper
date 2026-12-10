@@ -600,7 +600,7 @@ def test_borrado_no_degrada_si_la_memoria_falla(
     assert caught.value.__cause__ is None
 
 
-# --- Ronda 4 (issue #8): instantánea de shortlist sin artefactos de candidatura ---
+# --- Instantánea de shortlist sin artefactos de candidatura ---
 
 list_daily_module = importlib.import_module("job_helper.bootstrap.list_daily_shortlist")
 

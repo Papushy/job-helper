@@ -44,6 +44,20 @@ def test_resolve_position_out_of_range_fails() -> None:
     assert exc_info.value.code == "offer_selection.selection_invalid"
 
 
+def test_resolve_id_prefix_for_single_digit_linkedin_id() -> None:
+    snapshot = _snapshot("3", "222")
+    selected = resolve_offer_selections(("id:3",), snapshot)
+    assert selected[0].linkedin_id == "3"
+    assert selected[0].position == 1
+
+
+def test_single_digit_without_prefix_is_position() -> None:
+    snapshot = _snapshot("3", "222")
+    selected = resolve_offer_selections(("2",), snapshot)
+    assert selected[0].linkedin_id == "222"
+    assert selected[0].position == 2
+
+
 def test_resolve_unknown_linkedin_id_fails() -> None:
     snapshot = _snapshot("111")
     with pytest.raises(DomainError) as exc_info:

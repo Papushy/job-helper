@@ -90,6 +90,34 @@ def test_build_service_fails_before_page_without_cv(tmp_path: Path) -> None:
     assert page.used == []
 
 
+def test_missing_cv_before_chrome(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "data"
+    _write_snapshot(data_dir)
+
+    monkeypatch.setattr(
+        "job_helper.bootstrap.generate_application_documents.ChromeSession",
+        lambda: pytest.fail("No debe conectar con Chrome"),
+    )
+
+    with pytest.raises(DomainError) as caught:
+        run_generate_application_documents(
+            environ={
+                "OLLAMA_BASE_URL": FAKE_BASE,
+                "OLLAMA_CHAT_MODEL": "llama3.2",
+            },
+            selections=("1",),
+            profile_path=REPO_ROOT / "profile.example.md",
+            criteria_path=REPO_ROOT / "criteria.example.yaml",
+            data_dir=data_dir,
+            cv_path=tmp_path / "cv.md",
+            skip_overwrite_prompt=True,
+        )
+
+    assert caught.value.code == "canonical_cv.canonical_cv_missing"
+
+
 def test_missing_chat_model_before_chrome(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

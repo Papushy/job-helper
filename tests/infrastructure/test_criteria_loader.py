@@ -1,4 +1,4 @@
-"""Pruebas de load_criteria y CriteriaLoadError (issue #8)."""
+"""Pruebas de load_criteria y CriteriaLoadError."""
 
 from __future__ import annotations
 

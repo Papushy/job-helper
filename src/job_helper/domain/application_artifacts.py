@@ -128,5 +128,6 @@ def validate_honesty_checklist(
 ) -> None:
     allowed = frozenset(cv.section_ids)
     for item in checklist.highlights:
-        if item.canonical_section_id not in allowed:
+        section_id = normalize(item.canonical_section_id)
+        if section_id not in allowed:
             fail("honesty_checklist", "checklist_unknown_section")
